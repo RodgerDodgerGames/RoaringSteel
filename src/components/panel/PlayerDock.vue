@@ -31,7 +31,9 @@
 
   On a computer player's turn there is nothing for a person to do: the
   steps and End Turn give way to a note that the computer player is taking
-  its turn (it plays and ends it by itself — see useBotRunner).
+  its turn (it plays and ends it by itself — see useBotRunner). In a game of
+  computer players only, a finished turn waits on a Continue button counting
+  down the seconds until play goes on by itself.
 
   Under the steps, whoever's turn it is and once the game is over, is the
   turn history: what every player has done, so the people at the table can
@@ -59,6 +61,7 @@ import { useTrainsStore } from '@/stores/trains'
 import { useTurn } from '@/composables/useTurn'
 import { reveal } from '@/composables/useRevealOnChange'
 import { buildTrackKey } from '@/composables/map/useBuildTrack'
+import { botRunnerKey } from '@/composables/bot/useBotRunner'
 import { gameRules } from '@/config/game'
 
 const emit = defineEmits(['show-results'])
@@ -75,6 +78,13 @@ const { nextPlayer, playsAgain, canEndTurn, finishTurn } = useTurn({ buildTrack 
 
 /** Whether the turn is a computer player's, which plays itself */
 const isBotTurn = computed(() => playerStore.activePlayer?.isBot === true)
+
+// The game view's bot runner: in a game of computer players only, the
+// seconds left before play goes on from a finished turn, whose turn that
+// was, and going on now (see useBotRunner). Null with no game view.
+const botRunner = inject(botRunnerKey, null)
+const continueIn = computed(() => botRunner?.continueIn.value ?? null)
+const waitingOnName = computed(() => botRunner?.waitingOn.value?.name ?? '')
 
 /** The winner, once there is one */
 const winner = computed(() => playerStore.players.find((p) => p.id === winnerId.value))
@@ -150,10 +160,24 @@ watch(
         </button>
       </div>
 
-      <!-- A computer player's turn: it plays by itself -->
+      <!-- A computer player's turn: it plays by itself. In a game of
+           computer players only, the finished turn waits for Continue, or
+           for the countdown on it to run out. -->
       <div v-else-if="isBotTurn" class="player-dock__bot-turn">
-        <span class="icon"><i class="fas fa-robot" aria-hidden="true"></i></span>
-        <span>{{ playerStore.activePlayer.name }} is taking their turn…</span>
+        <p class="player-dock__bot-name">
+          <span class="icon"><i class="fas fa-robot" aria-hidden="true"></i></span>
+          <span v-if="continueIn === null">
+            {{ playerStore.activePlayer.name }} is taking their turn…
+          </span>
+          <span v-else>{{ waitingOnName }} has played their turn.</span>
+        </p>
+        <button
+          v-if="continueIn !== null"
+          class="button is-primary is-small"
+          @click="botRunner.continueNow()"
+        >
+          Continue ({{ continueIn }}s)
+        </button>
       </div>
 
       <template v-else>
@@ -368,9 +392,16 @@ watch(
 /* Where the steps were, on a computer player's turn */
 .player-dock__bot-turn {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+.player-dock__bot-name {
+  display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 1rem;
   font-weight: 700;
 }
 

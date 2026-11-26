@@ -9,6 +9,10 @@
  * applied to the map by useMapView. Each person has their own: as a turn
  * passes, the map goes to the view the next person left it in (`passView`).
  *
+ * In the Plan view, players can be picked out (`spotlitIds`, chosen in the
+ * selector above the legend): their track, towns and trains stay clear and
+ * everything else fades back (see useSpotlight.js).
+ *
  * Used by:
  * - MainMap.vue for map initialization
  * - useMapView.js for switching between the Plan and Build views
@@ -84,6 +88,15 @@ export const useMapStore = defineStore('map', () => {
    */
   const viewHandoffs = ref(0)
 
+  /**
+   * The players picked out in the Plan view, by id, in the order they were
+   * picked (see useSpotlight.js). Empty for the Plan view as it always looks,
+   * nothing faded — which is how it opens, and what a person's turn ending
+   * goes back to. After a computer player's turn it holds that player, so
+   * the table sees what they did (see useBotRunner.js). Not saved.
+   */
+  const spotlitIds = ref([])
+
   /** Leaflet LayerGroup containing town markers */
   const townsLayer = shallowRef(null)
 
@@ -153,10 +166,16 @@ export const useMapStore = defineStore('map', () => {
    * view, and their Build view opens at its first opening, not over another
    * player's spot.
    *
-   * A computer player's turn is shown in the Plan view, so the table watches
-   * it build and run across the whole board. Computer players keep no view
-   * of their own, and the Build position is left alone through their turns:
-   * a person handed the turn after them gets their own back regardless.
+   * A computer player's turn is shown in the Plan view, so the table sees
+   * what it did across the whole board. Computer players keep no view of
+   * their own, and the Build position is left alone through their turns.
+   * A person handed the turn by a computer player starts in the Plan view
+   * too, with that player still picked out (see `spotlitIds`), so they see
+   * what the computer players did before getting on with their turn; their
+   * Build position is theirs again, for when they open the Build view.
+   *
+   * A person's turn ending puts the Plan view back as it always looks, with
+   * nobody picked out — unless they play again.
    *
    * The same player playing again (the turn of a building round, or a solo
    * game) is handed their own view back, so nothing changes for them.
@@ -172,10 +191,14 @@ export const useMapStore = defineStore('map', () => {
       }
     }
 
+    // A person's turn is over, and so is anything they picked out — unless
+    // they play again; a computer player's pick is the table's to look at
+    if (!fromPlayer?.isBot && fromPlayer?.id !== toPlayer?.id) spotlitIds.value = []
+
     let view = PLAN_VIEW
     if (toPlayer && !toPlayer.isBot) {
       const kept = playerViews.value[toPlayer.id]
-      if (kept) view = kept.view
+      if (kept && !fromPlayer?.isBot) view = kept.view
       mapZoom.value = kept?.zoom ?? null
       mapCenter.value = kept?.center ?? null
     }
@@ -183,9 +206,13 @@ export const useMapStore = defineStore('map', () => {
     // A point the Build view was to open over belonged to the last turn
     buildFocus.value = null
     // Set after the position, so a switch into the Build view opens over it.
-    // A change of view moves the map by itself; the same view needs the nudge
-    if (viewMode.value === view) viewHandoffs.value++
-    else viewMode.value = view
+    // A change of view moves the map by itself; the Build view staying the
+    // Build view needs the nudge, to move to the next player's spot. The Plan
+    // view staying the Plan view does not: it shows the same whole region
+    // whoever looks, and fitting it again would only lay every town's name
+    // out again for nothing — on every computer player's turn.
+    if (viewMode.value !== view) viewMode.value = view
+    else if (view === BUILD_VIEW) viewHandoffs.value++
   }
 
   /**
@@ -223,6 +250,44 @@ export const useMapStore = defineStore('map', () => {
     return zoomOk && centerOk
   }
 
+  /**
+   * Picks a player out in the Plan view, or puts them back if they were
+   * picked out already (see `spotlitIds`).
+   * @param {number} playerId - The player
+   */
+  const toggleSpotlight = (playerId) => {
+    spotlitIds.value = spotlitIds.value.includes(playerId)
+      ? spotlitIds.value.filter((id) => id !== playerId)
+      : [...spotlitIds.value, playerId]
+  }
+
+  /**
+   * Picks out exactly these players in the Plan view (see `spotlitIds`):
+   * one computer player after its turn, say.
+   * @param {Array<number>} playerIds - The players, by id
+   */
+  const setSpotlight = (playerIds) => {
+    spotlitIds.value = [...playerIds]
+  }
+
+  /**
+   * Whether every one of some players is picked out: what the selector's
+   * "All" shows pressed. Never for no players.
+   * @param {Array<number>} playerIds - The players, by id
+   * @returns {boolean} True if all of them are picked out
+   */
+  const isSpotlightAll = (playerIds) =>
+    playerIds.length > 0 && playerIds.every((id) => spotlitIds.value.includes(id))
+
+  /**
+   * The selector's "All": picks out every one of the players, or, if they
+   * all are already, puts them all back.
+   * @param {Array<number>} playerIds - Every player, by id
+   */
+  const toggleSpotlightAll = (playerIds) => {
+    spotlitIds.value = isSpotlightAll(playerIds) ? [] : [...playerIds]
+  }
+
   /** @param {boolean} status - Whether drawing mode is active */
   const setIsDrawingActive = (status) => {
     isDrawingActive.value = status
@@ -245,7 +310,7 @@ export const useMapStore = defineStore('map', () => {
 
   /**
    * Resets the map store to initial state: the Plan view, with no Build view
-   * position yet, and no player's view kept.
+   * position yet, no player's view kept, and nobody picked out.
    * Note: Only resets serializable state, not Leaflet instances.
    */
   const reset = () => {
@@ -254,6 +319,7 @@ export const useMapStore = defineStore('map', () => {
     mapCenter.value = null
     buildFocus.value = null
     playerViews.value = {}
+    spotlitIds.value = []
     isDrawingActive.value = false
     townPicker.value = null
     // Note: map and townsLayer are Leaflet instances and should not be reset here
@@ -277,6 +343,7 @@ export const useMapStore = defineStore('map', () => {
     mapCenter,
     buildFocus,
     playerViews,
+    spotlitIds,
     viewHandoffs,
     townsLayer,
     isDrawingActive,
@@ -288,6 +355,10 @@ export const useMapStore = defineStore('map', () => {
     clearBuildFocus,
     passView,
     setPlayerViews,
+    toggleSpotlight,
+    setSpotlight,
+    isSpotlightAll,
+    toggleSpotlightAll,
     setIsDrawingActive,
     setTownPicker,
     setTownsLayer,

@@ -2,9 +2,9 @@
  * Bot Straight Line (botStraightLine.js)
  *
  * How the Fast Bot lays out track (see config/botKinds.js). The Standard bot
- * searches the grid for the cheapest way to a town (see botPathfinder.js),
- * which winds up valleys and round hills: cheap to build, but long to run a
- * train over, and slow to work out on a big board. The Fast Bot builds
+ * searches the grid for a way to a town (see botPathfinder.js), which winds
+ * round mountains and lakes: cheaper to build, but longer to run a train
+ * over, and slower to work out on a big board. The Fast Bot builds
  * straight instead: from the point of its own track nearest the town it
  * wants — or the town it starts in, before it has any track — straight to
  * the town, paying whatever the ground on the way costs. Working that out
@@ -12,8 +12,9 @@
  * so its train covers more ground per turn.
  *
  * Demands are weighed by what the straight lines to their towns would cost
- * (see `straightRouter`). The line actually built is still held to every
- * build rule (`lineBlock`, the same check a person's line gets). One that
+ * (see `straightCosts`), as the Standard bot weighs them too. The line
+ * actually built is still held to every build rule (`lineBlock`, the same
+ * check a person's line gets). One that
  * breaks a rule — a lake too wide to bridge in the way, a bend in the state
  * line, running alongside track, a full town — is planned with the Standard
  * bot's search instead, for that line only, so the Fast Bot is never stuck
@@ -131,18 +132,67 @@ export function nearestPoint(points, target) {
 }
 
 /**
+ * What reaching each point would cost by straight line, from a set of
+ * starting places: the price of the line from the starting place nearest
+ * the point, straight to it (see `straightLine`), as it stands, whether or
+ * not it keeps to the rules.
+ *
+ * Every computer player weighs its demands by this — the price a person
+ * would put on a line by eye, looking at the map — rather than searching
+ * the board for the cheapest way to every town, which is many times the
+ * work. Checking every line weighed against the rules, and searching
+ * wherever one broke them, would cost more than that search. Most straight
+ * lines keep to the rules, so the price is usually close; where one does
+ * not, it is a guide.
+ *
+ * Each point's straight line and cost are worked out once, and kept.
+ *
+ * @param {Object} options
+ * @param {Object} options.grid - The board's grid
+ * @param {Array<{lat: number, lng: number}>} options.sources - Where the
+ *   player may start building
+ * @param {Map<number, Object>} options.townIn - The town in each town cell
+ *   (see `townsByCell`)
+ * @param {Function} options.price - What a line would cost to build:
+ *   (points) => dollars (see `priceSection` in trackBuilder.js)
+ * @returns {{straightTo: Function, costTo: Function}} `straightTo(point)`
+ *   is `{from, line}`: the starting place nearest the point (null with
+ *   none) and the straight line from it (null with nowhere to start from,
+ *   or when the point is that place); `costTo(point)` is that line's price
+ *   (nothing for a point the player builds from, Infinity with nowhere to
+ *   start from)
+ */
+export function straightCosts({ grid, sources, townIn, price }) {
+  const straights = new Map()
+  const costs = new Map()
+
+  function straightTo(point) {
+    const key = pointKey(point)
+    if (!straights.has(key)) {
+      const from = nearestPoint(sources, point)
+      straights.set(key, { from, line: from && straightLine(from, point, grid, townIn) })
+    }
+    return straights.get(key)
+  }
+
+  function costTo(point) {
+    const key = pointKey(point)
+    if (!costs.has(key)) {
+      const { from, line } = straightTo(point)
+      costs.set(key, line ? price(line) : from ? 0 : Infinity)
+    }
+    return costs.get(key)
+  }
+
+  return { straightTo, costTo }
+}
+
+/**
  * How the Fast Bot plans track from a set of starting places: what reaching
  * a point would cost, and the line it would build there (see the module
  * notes). Both start from the same straight line: from the starting place
- * nearest the point, straight to it (see `straightLine`).
- *
- * What reaching a point costs is the price of that straight line, as it
- * stands, whether or not it keeps to the rules. That is all the Fast Bot
- * weighs demands by, and it takes only pricing the line: checking every
- * line the bot weighs against the rules, and searching wherever one broke
- * them, took longer than the Standard bot's search does. Most straight lines
- * keep to the rules, so the price is usually that of the very line built;
- * where one does not, it is a guide, as the line actually built costs more.
+ * nearest the point, straight to it (see `straightCosts`, which is also
+ * what reaching a point costs).
  *
  * The line to a point is checked against the rules (`lineBlock`) only when
  * the bot comes to build it, and searched for (see `planLine`) only if it
@@ -151,8 +201,7 @@ export function nearestPoint(points, target) {
  * routers made for one look at the board — from each town a player could
  * start in, say.
  *
- * Each point's straight line, cost and line to build are worked out once,
- * and kept.
+ * Each point's line to build is worked out once, and kept.
  *
  * @param {Object} options
  * @param {Object} options.rules - What lines are judged against, as the
@@ -166,39 +215,15 @@ export function nearestPoint(points, target) {
  * @param {Function} options.board - () => the search's board (see
  *   `searchBoard`), asked for only when a search is needed
  * @returns {{costTo: Function, lineTo: Function}} `costTo(point)` is the
- *   price of the straight line to a point (nothing for a point the player
- *   builds from, Infinity with nowhere to start from); `lineTo(point)` is
- *   the line to build there, as `{line, route, blocked}`: the points (or
- *   null), how it was found ('straight', 'search', or null for no line), and
- *   the rule the straight line broke if it did (a `lineBlock` reason)
+ *   price of the straight line to a point (see `straightCosts`);
+ *   `lineTo(point)` is the line to build there, as `{line, route,
+ *   blocked}`: the points (or null), how it was found ('straight',
+ *   'search', or null for no line), and the rule the straight line broke if
+ *   it did (a `lineBlock` reason)
  */
 export function straightRouter({ rules, sources, townIn, price, board }) {
-  const straights = new Map()
-  const costs = new Map()
+  const { straightTo, costTo } = straightCosts({ grid: rules.grid, sources, townIn, price })
   const plans = new Map()
-
-  /**
-   * The straight line to a point from the nearest starting place, worked out
-   * once: `from`, that place (null with none), and `line`, the line (null
-   * with nowhere to start from, or when the point is that place)
-   */
-  function straightTo(point) {
-    const key = pointKey(point)
-    if (!straights.has(key)) {
-      const from = nearestPoint(sources, point)
-      straights.set(key, { from, line: from && straightLine(from, point, rules.grid, townIn) })
-    }
-    return straights.get(key)
-  }
-
-  function costTo(point) {
-    const key = pointKey(point)
-    if (!costs.has(key)) {
-      const { from, line } = straightTo(point)
-      costs.set(key, line ? price(line) : from ? 0 : Infinity)
-    }
-    return costs.get(key)
-  }
 
   function lineTo(point) {
     const key = pointKey(point)

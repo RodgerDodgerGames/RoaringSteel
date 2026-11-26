@@ -490,6 +490,73 @@ describe('botPathfinder', () => {
       }
     })
 
+    it('should search fewer cells when greedy, for a line within greed times the cheapest', () => {
+      // Across the board, over the river and the channel
+      const from = [pointOf(townNamed('Alder'))]
+      const to = pointOf(townNamed('Dogwood'))
+
+      const cheapest = costField(board, from, { targets: [to] })
+      const greedy = costField(board, from, { targets: [to], greed: 3 })
+
+      expect(greedy.searched).toBeLessThan(cheapest.searched)
+      expect(greedy.costTo(to)).toBeGreaterThanOrEqual(cheapest.costTo(to))
+      expect(greedy.costTo(to)).toBeLessThanOrEqual(3 * cheapest.costTo(to))
+      // Still a line the build rules allow
+      expect(lineBlock(greedy.lineTo(to), rules, { isFinished: true })).toBeNull()
+    })
+
+    it('should still go round a steep climb when greedy', () => {
+      // As in planLine's test: a 1,000 m hill in the middle of the middle row
+      const grid = makeTestGrid({
+        rows: 3,
+        cols: 5,
+        cell: (row, col) => ({ landCover: 100, elevation: row === 1 && col === 2 ? 1000 : 0 })
+      })
+      const hillRules = {
+        grid,
+        priceScale: 1,
+        speedUnitKm: SPEED_UNIT_KM,
+        rivers: null,
+        isInRegion: regionTest(null),
+        townCells: []
+      }
+      const at = (row, col) => ({ lat: (row + 0.5) * CELL, lng: (col + 0.5) * CELL })
+      const to = at(1, 4)
+
+      const line = costField(searchBoard(hillRules, []), [at(1, 0)], {
+        targets: [to],
+        greed: 3
+      }).lineTo(to)
+
+      const places = cellPath(line, grid).map((cell) => placeOf(cell, grid))
+      expect(places.some(({ row, col }) => row === 1 && col === 2)).toBe(false)
+    })
+
+    it('should give up once it has looked at as many cells as it may', () => {
+      // Kauri is out of reach: without a limit the search goes over every
+      // cell it can get to looking for it
+      const from = [pointOf(townNamed('Alder'))]
+      const kauri = pointOf(townNamed('Kauri'))
+      const unlimited = costField(board, from, { targets: [kauri] })
+
+      const limited = costField(board, from, { targets: [kauri], maxSearched: 100 })
+
+      expect(unlimited.searched).toBeGreaterThan(100)
+      expect(limited.searched).toBe(100)
+      expect(limited.costTo(kauri)).toBe(Infinity)
+      expect(limited.lineTo(kauri)).toBeNull()
+    })
+
+    it('should give no line to a town it gave up on before reaching', () => {
+      const from = [pointOf(townNamed('Alder'))]
+      const to = pointOf(townNamed('Dogwood'))
+
+      const field = costField(board, from, { targets: [to], greed: 3, maxSearched: 5 })
+
+      expect(field.costTo(to)).toBe(Infinity)
+      expect(field.lineTo(to)).toBeNull()
+    })
+
     it('should cost nothing it cannot reach as Infinity', () => {
       const field = costField(board, [pointOf(townNamed('Alder'))])
 

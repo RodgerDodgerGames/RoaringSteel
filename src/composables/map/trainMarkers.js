@@ -10,6 +10,10 @@
  * side. Markers take no clicks, so the town under a train can still be
  * clicked, and Geoman ignores them, so track never snaps to a train.
  *
+ * While players are picked out in the Plan view (see useSpotlight.js), their
+ * trains are ringed, so where each stands is easy to find, and the other
+ * trains fade (see map.css).
+ *
  * Drawn as plain inline-styled HTML for now; the look is a first pass.
  *
  * @module composables/map/trainMarkers
@@ -20,12 +24,17 @@ import L from 'leaflet'
 import { usePlayerStore } from '@/stores/players'
 import { useTrainsStore } from '@/stores/trains'
 import { pointKey } from '@/composables/network'
+import { useSpotlight } from '@/composables/map/useSpotlight'
+import { SPOTLIT_CLASS } from '@/composables/map/useTowns'
 
 /** The disc's width and height, in px */
 const SIZE = 22
 
 /** How far apart trains on the same spot are set, in px */
 const STAGGER = SIZE + 2
+
+/** Class on every train's marker, for map.css to fade or ring it */
+const TRAIN_CLASS = 'train-marker'
 
 /**
  * The disc's HTML.
@@ -54,6 +63,7 @@ function trainHtml(player) {
 export function useTrainMarkers() {
   const playerStore = usePlayerStore()
   const trainsStore = useTrainsStore()
+  const spotlight = useSpotlight()
 
   /** The layer holding every train's marker */
   const layer = L.layerGroup()
@@ -65,6 +75,7 @@ export function useTrainMarkers() {
     layer.clearLayers()
     // How many trains have been put on each spot so far, to set the next aside
     const onSpot = new Map()
+    const spotlit = spotlight.value?.owners ?? new Set()
     playerStore.players.forEach((player) => {
       const position = trainsStore.trainOf(player.id).position
       if (!position) return
@@ -74,7 +85,7 @@ export function useTrainMarkers() {
       L.marker([position.lat, position.lng], {
         icon: L.divIcon({
           html: trainHtml(player),
-          className: '',
+          className: spotlit.has(player.id) ? `${TRAIN_CLASS} ${SPOTLIT_CLASS}` : TRAIN_CLASS,
           iconSize: [SIZE, SIZE],
           // A negative x anchor puts the disc to the right of the spot
           iconAnchor: [-4 - place * STAGGER, SIZE + 4]
@@ -97,6 +108,8 @@ export function useTrainMarkers() {
     draw,
     { deep: true }
   )
+  // Players picked out or put back in the Plan view
+  watch(spotlight, draw)
 
   /**
    * Starts showing the trains on a map.

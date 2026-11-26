@@ -19,7 +19,13 @@
   fall back to a single stacked column that scrolls as a page.
 
   Computer players' turns are played here too (see useBotRunner), for as
-  long as the game is on screen.
+  long as the game is on screen. While they play in a game with people in
+  it, the map is veiled (see BotTurnVeil); the dock is handed the runner
+  through provide/inject for the Continue button of a game of computer
+  players only.
+
+  In the Plan view, a selector above the legend picks players out (see
+  PlayerSpotlight and useSpotlight.js).
 
   When someone wins, the final standings come up over the table; they can
   be closed to look at the board as it ended, and opened again from the dock.
@@ -40,6 +46,8 @@ import GameTopBar from '@/components/GameTopBar.vue'
 import MainMap from '@/components/map/MainMap.vue'
 import MapModeHint from '@/components/map/MapModeHint.vue'
 import MapLegend from '@/components/map/MapLegend.vue'
+import PlayerSpotlight from '@/components/map/PlayerSpotlight.vue'
+import BotTurnVeil from '@/components/map/BotTurnVeil.vue'
 import TownStopCard from '@/components/map/TownStopCard.vue'
 import PlayerDock from '@/components/panel/PlayerDock.vue'
 import DemandStrip from '@/components/demands/DemandStrip.vue'
@@ -48,7 +56,9 @@ import GameOverDialog from '@/components/dialogs/GameOverDialog.vue'
 import { useGameStore } from '@/stores/game'
 import { useMapStore } from '@/stores/map'
 import useBuildTrack, { buildTrackKey } from '@/composables/map/useBuildTrack'
-import { useBotRunner } from '@/composables/bot/useBotRunner'
+import { useBotRunner, botRunnerKey } from '@/composables/bot/useBotRunner'
+import { usePlayerStore } from '@/stores/players'
+import { PLAN_VIEW } from '@/composables/map/mapViews'
 
 const emit = defineEmits(['new-game'])
 
@@ -63,11 +73,17 @@ provide(buildTrackKey, buildTrack)
 const { isDrawingActive, isRemoving } = buildTrack
 
 // Computer players take their turns by themselves while the game is up
-useBotRunner()
+const botRunner = useBotRunner()
+provide(botRunnerKey, botRunner)
+const { isPlanning } = botRunner
+const playerStore = usePlayerStore()
 
 // While a town is being chosen for the train, what clicking one does
 const mapStore = useMapStore()
 const pickPrompt = computed(() => mapStore.townPicker?.prompt ?? '')
+
+// Players are picked out only in the Plan view
+const isPlanView = computed(() => mapStore.viewMode === PLAN_VIEW)
 
 // The final standings: up as soon as someone wins (or when a finished game
 // is loaded), and whenever the dock asks for them again
@@ -104,8 +120,15 @@ onBeforeUnmount(() => document.documentElement.classList.remove(PAGE_CLASS))
         />
         <!-- What the train can load and deliver in the town it just reached -->
         <TownStopCard />
-        <!-- What the towns, track and icons on the map mean -->
-        <MapLegend />
+        <!-- Bottom left: the legend, and above it, in the Plan view, the
+             selector for picking players out -->
+        <div class="game-view__map-corner">
+          <!-- What the towns, track and icons on the map mean -->
+          <MapLegend />
+          <PlayerSpotlight v-if="isPlanView" />
+        </div>
+        <!-- Over everything on the map while computer players play -->
+        <BotTurnVeil :is-planning="isPlanning" :name="playerStore.activePlayer?.name" />
       </div>
       <DemandStrip />
     </main>
@@ -174,6 +197,26 @@ onBeforeUnmount(() => document.documentElement.classList.remove(PAGE_CLASS))
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+/*
+  Bottom-left of the map, clear of the credits (bottom right), above
+  Leaflet's panes and controls: the legend at the bottom, the player
+  selector above it. Stacked bottom up, so the legend's panel opens upward
+  and pushes the selector up with it; the stack stops short of the zoom
+  buttons in the top-left corner (6rem leaves room for them and the gap
+  below), and a long legend scrolls inside its panel.
+*/
+.game-view__map-corner {
+  position: absolute;
+  bottom: 0.75rem;
+  left: 0.75rem;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 0.5rem;
+  max-height: calc(100% - 6rem);
 }
 
 .game-view__dock {

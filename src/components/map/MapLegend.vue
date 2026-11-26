@@ -1,7 +1,8 @@
 <!--
   MapLegend.vue
 
-  The map's key, floating in its bottom-left corner: what the town icons
+  The map's key, floating in its bottom-left corner (placed there by the game
+  screen, under the player selector): what the town icons
   mean, what track looks like, what the ring round a town or icon means, and
   which commodity each icon stands for.
 
@@ -237,21 +238,16 @@ const riverText = `Rivers: bridged at ${formatCurrency(riverCrossing)} a crossin
 
 <style scoped>
 /*
-  Bottom-left of the map, clear of the credits (bottom right), above
-  Leaflet's panes and controls. The panel opens upward from the button and
-  stops short of the zoom buttons in the top-left corner (6rem leaves room
-  for them and the gap below); a long commodity list scrolls inside it.
+  Placed in the map's bottom-left corner by the game screen. The panel opens
+  upward from the button; the legend shrinks to the room the corner leaves,
+  and a long commodity list scrolls inside the panel.
 */
 .map-legend {
-  position: absolute;
-  bottom: 0.75rem;
-  left: 0.75rem;
-  z-index: 1000;
   display: flex;
   flex-direction: column-reverse;
   align-items: flex-start;
   gap: 0.5rem;
-  max-height: calc(100% - 6rem);
+  min-height: 0;
 }
 
 .map-legend__toggle {

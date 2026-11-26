@@ -20,9 +20,12 @@ import {
   RAIL_STYLE,
   TIES_STYLE,
   BRIDGE_DECK_STYLE,
-  BRIDGE_POST_STYLE
+  BRIDGE_POST_STYLE,
+  LATEST_GLOW_STYLE
 } from '@/composables/map/trackStyles'
 import { bridgeSpans } from '@/composables/map/bridges'
+import { useSpotlight } from '@/composables/map/useSpotlight'
+import { SPOTLIT_CLASS } from '@/composables/map/useTowns'
 import { gameRules } from '@/config/game'
 import { formatCurrency, formatShortCurrency } from '@/composables/utils'
 
@@ -291,6 +294,7 @@ export default function useBuildTrack() {
     createTrackPanes() // Make the panes track is drawn in, before any is drawn
     restoreTrackLayers() // Redraw track carried in from a saved game
     initializeCaches() // Note where the town markers are
+    showSpotlight() // Any players already picked out
   })
 
   /**
@@ -323,6 +327,7 @@ export default function useBuildTrack() {
     allTrackLayers().forEach(removeTrackLayer)
     existingLineLayers.value = []
     restoredLineLayers.value = []
+    clearGlow()
     isAttached = false
   })
 
@@ -362,6 +367,62 @@ export default function useBuildTrack() {
       styleTracks(layer, layer.segment?.ownerId)
     })
   })
+
+  // ================== PLAYERS PICKED OUT ==================
+
+  /** What the Plan view picks out (see useSpotlight.js), or null */
+  const spotlight = useSpotlight()
+
+  /**
+   * The glow lines under the track built on the picked-out players' last
+   * turns, in a pane below the ties (see `TRACK_PANES`), so they ring the
+   * track rather than covering it. On the map only while there is such track.
+   */
+  let glowLines = []
+
+  /** Takes every glow line off the map */
+  function clearGlow() {
+    glowLines.forEach((line) => mapStore.map.removeLayer(line))
+    glowLines = []
+  }
+
+  /**
+   * Marks one track layer's pieces — rail, ties and bridges — as spotlit or
+   * not, by whether its builder is picked out. The map fades unmarked track
+   * while anyone is (see map.css). Used for every layer when the pick
+   * changes, and for a layer whose pieces were just drawn afresh.
+   * @param {Object} layer - A track layer, with its `segment` and `decorations`
+   */
+  function spotlightPieces(layer) {
+    const isSpotlit = spotlight.value?.owners.has(layer.segment?.ownerId) ?? false
+    ;[layer, ...(layer.decorations ?? [])].forEach((piece) =>
+      piece.getElement?.()?.classList.toggle(SPOTLIT_CLASS, isSpotlit)
+    )
+  }
+
+  /**
+   * Shows on the track who is picked out in the Plan view (see
+   * useSpotlight.js): marks each layer's pieces, and lights up the track
+   * they built on their last turn with a glow beneath it. With nobody picked
+   * out, every mark and glow comes off.
+   */
+  function showSpotlight() {
+    if (!isAttached) return
+    allTrackLayers().forEach(spotlightPieces)
+    clearGlow()
+    const latest = spotlight.value?.latestIds
+    if (!latest?.size) return
+    glowLines = trackStore.segments
+      .filter(({ id }) => latest.has(id))
+      .map(({ coordinates }) => {
+        const latlngs = coordinates.map((point) => L.latLng(point.lat, point.lng))
+        return L.polyline(latlngs, { ...LATEST_GLOW_STYLE, pane: GLOW_PANE }).addTo(mapStore.map)
+      })
+  }
+
+  // After the track's own watchers (flush 'post'), so a section just built or
+  // loaded already has its layer to mark
+  watch([spotlight, () => [...trackStore.segments]], showSpotlight, { flush: 'post' })
 
   /**
    * Escape backs out of whichever map mode the player is in, the way it does in
@@ -1177,18 +1238,23 @@ export default function useBuildTrack() {
    *
    * Above them all is the pane removal mode's targets go in (see
    * `drawRemovalTargets`), so a target takes the click over the track under it.
+   * Below them all is the glow under the track the players picked out in the
+   * Plan view built on their last turn (see `showSpotlight`).
    *
    * The panes sit just above Leaflet's overlay pane (z-index 400) and below
    * the town markers (600), so towns stay clickable on top of the track.
    * Geoman draws in the rail pane too (see `setGeomanOptions`).
    */
   const TRACK_PANES = [
+    { name: 'trackGlow', zIndex: 415 },
     { name: 'trackTies', zIndex: 420 },
     { name: 'trackBridges', zIndex: 425 },
     { name: 'trackRails', zIndex: 430 },
     { name: 'trackRemoval', zIndex: 440 }
   ]
-  const [TIES_PANE, BRIDGES_PANE, RAILS_PANE, REMOVAL_PANE] = TRACK_PANES.map((pane) => pane.name)
+  const [GLOW_PANE, TIES_PANE, BRIDGES_PANE, RAILS_PANE, REMOVAL_PANE] = TRACK_PANES.map(
+    (pane) => pane.name
+  )
 
   /**
    * Removal mode's targets: wider than the track, so the end of a line is
@@ -1289,6 +1355,8 @@ export default function useBuildTrack() {
       ])
     ]
     layer.decorations.forEach((decoration) => decoration.addTo(mapStore.map))
+    // Fresh pieces carry no marks yet
+    spotlightPieces(layer)
   }
 
   /**

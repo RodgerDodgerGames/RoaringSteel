@@ -60,7 +60,7 @@ import { gameRules } from '@/config/game'
 import { pointsAlongLine, kmBetween, landCellPrice, cellPath } from '@/composables/map/trackCost'
 import { stepGrade } from '@/composables/map/climb'
 import { lineBlock, isOutsideRegion, endBlockAt, rivalSpacing } from '@/composables/map/buildRules'
-import { regionOutline } from '@/composables/map/region'
+import { regionOutline, regionCells } from '@/composables/map/region'
 import {
   isWaterCell,
   bridgeCellPrice,
@@ -149,6 +149,29 @@ function riverStepCrossings(grid, rivers) {
 }
 
 /**
+ * Each grid's lake and sea cells (see `waterMask`): the water never changes
+ * for a grid, and every survey a computer player makes needs it.
+ */
+const waterMasks = new WeakMap()
+
+/**
+ * Which cells of a grid are lake or sea (see `isWaterCell`), worked out once
+ * per grid and kept (see `waterMasks`).
+ * @param {Object} grid - The grid
+ * @returns {Uint8Array} Per cell, 1 for water, 0 otherwise
+ */
+function waterMask(grid) {
+  if (!waterMasks.has(grid)) {
+    const mask = new Uint8Array(grid.present.length)
+    cellIndexes(grid).forEach((index) => {
+      mask[index] = isWaterCell(grid, index) ? 1 : 0
+    })
+    waterMasks.set(grid, mask)
+  }
+  return waterMasks.get(grid)
+}
+
+/**
  * Each grid's cell and step prices (see `stepPrices`), with the settings
  * they were worked out at: they only change when the grid, the board's scale,
  * or the track or bridge prices do, and every survey a computer player makes
@@ -174,8 +197,10 @@ const stepPricesByGrid = new WeakMap()
  *   `trackPriceScale`)
  * @param {number} speedUnitKm - The board's speed unit, which bridges are
  *   priced by
- * @returns {{starts: Float32Array, steps: Float32Array}} Per cell, its price
- *   with no climb, and at `cell * NEIGHBOR_STEPS + step`, the step's price
+ * @returns {{starts: Float32Array, steps: Float32Array, cheapestStep: number}}
+ *   Per cell, its price with no climb; at `cell * NEIGHBOR_STEPS + step`,
+ *   the step's price; and the cheapest step anywhere on the grid (Infinity
+ *   on a grid with none)
  */
 function stepPrices(grid, priceScale, speedUnitKm) {
   // Tests and tuning change the prices in place, so they are part of what the
@@ -192,16 +217,19 @@ function stepPrices(grid, priceScale, speedUnitKm) {
   const bridgeCell = bridgeCellPrice(grid, speedUnitKm)
   const starts = new Float32Array(grid.present.length)
   const steps = new Float32Array(grid.present.length * NEIGHBOR_STEPS)
+  let cheapestStep = Infinity
   for (let index = 0; index < grid.present.length; index++) {
     if (!grid.present[index]) continue
     starts[index] = isWaterCell(grid, index) ? bridgeCell : landCellPrice(grid, index, priceScale)
     cellNeighbors(grid, index).forEach(({ index: next, step }) => {
-      steps[index * NEIGHBOR_STEPS + step] = isWaterCell(grid, next)
+      const price = isWaterCell(grid, next)
         ? bridgeCell
         : landCellPrice(grid, next, priceScale, stepGrade(grid, index, next))
+      steps[index * NEIGHBOR_STEPS + step] = price
+      cheapestStep = Math.min(cheapestStep, price)
     })
   }
-  const worked = { settings, starts, steps }
+  const worked = { settings, starts, steps, cheapestStep }
   stepPricesByGrid.set(grid, worked)
   return worked
 }
@@ -402,10 +430,9 @@ function rivalZones(rules, isTownCell) {
 
 /**
  * Which cells of a grid are inside the region, kept per grid: worked out
- * once and reused by every search on that grid. Testing a cell's center
- * against the state's outline is slow — thousands of the outline's points
- * per cell — and a grid of a quarter of a million cells took seconds to test
- * on every search. Held weakly, so a grid no longer in play is let go.
+ * once (see `regionCells`, which fills them in a row at a time) and reused
+ * by every search on that grid. Held weakly, so a grid no longer in play is
+ * let go.
  * Each entry remembers the region test it was made with, and is made again
  * if the test is a different one (another region on the same grid).
  * @type {WeakMap<Object, {isInRegion: Function, inside: Uint8Array}>}
@@ -422,10 +449,7 @@ const regionMasks = new WeakMap()
 function regionMask(grid, isInRegion) {
   const kept = regionMasks.get(grid)
   if (kept?.isInRegion === isInRegion) return kept.inside
-  const inside = new Uint8Array(grid.present.length)
-  cellIndexes(grid).forEach((index) => {
-    inside[index] = isInRegion(cellCenter(grid, index)) ? 1 : 0
-  })
+  const inside = regionCells(grid, isInRegion)
   regionMasks.set(grid, { isInRegion, inside })
   return inside
 }
@@ -669,12 +693,11 @@ export function searchBoard(rules, towns) {
   const townCellSet = new Set(rules.townCells)
 
   const inside = regionMask(grid, rules.isInRegion)
+  const isWater = waterMask(grid)
   const isTownCell = new Uint8Array(size)
   const isOpen = new Uint8Array(size)
-  const isWater = new Uint8Array(size)
   cellIndexes(grid).forEach((index) => {
     isTownCell[index] = townCellSet.has(index) ? 1 : 0
-    isWater[index] = isWaterCell(grid, index) ? 1 : 0
     // Town cells may be built in even where they reach outside the region,
     // and water may be bridged wherever it is — but a full town's cell may
     // not be built in at all by a player who is not in it
@@ -711,17 +734,12 @@ export function searchBoard(rules, towns) {
   // What a line costs in the cell it starts in, and in each cell it steps
   // into after, with the climb into it (see `stepPrices`)
   const prices = stepPrices(grid, priceScale, rules.speedUnitKm)
-  // The least a step onto any open cell can add, for the A* estimate (see
-  // `costField`): the step cost, plus the cheapest step between open cells
-  let cheapestStep = Infinity
-  for (let index = 0; index < size; index++) {
-    if (!isOpen[index]) continue
-    cellNeighbors(grid, index).forEach(({ index: next, step }) => {
-      if (isOpen[next]) {
-        cheapestStep = Math.min(cheapestStep, prices.steps[index * NEIGHBOR_STEPS + step])
-      }
-    })
-  }
+  // The least a step can add, for the A* estimate (see `costField`): the
+  // step cost, plus the cheapest step anywhere on the grid. A step between
+  // cells the search may go in is never cheaper than that, so the estimate
+  // stays low enough; it is kept with the prices, rather than looked for
+  // again among the open cells of every board.
+  const { cheapestStep } = prices
   const minStep = STEP_COST * priceScale + (Number.isFinite(cheapestStep) ? cheapestStep : 0)
 
   return {
@@ -762,19 +780,47 @@ export function searchBoard(rules, towns) {
  * shrinks by at most one step's worth per step, so the line found is still
  * the cheapest; only far fewer cells are looked at on the way to it.
  *
+ * `greed` trades that guarantee for less work. The estimate is multiplied
+ * by it, so a cell nearer the target looks better than its cost so far
+ * alone would make it, and the search presses on toward the target instead
+ * of first making sure no cheaper detour exists: it settles for the first
+ * line that gets there. At 1 the line is the cheapest; the higher it is, the
+ * fewer cells are searched and the more the line may cost — though never
+ * more than `greed` times the cheapest. It still steps round whatever would
+ * cost it more than pressing on saves (a mountain, a wide lake), but no
+ * longer winds round every hill. That is how the Standard bot builds (see
+ * `routeGreed` in config/botKinds.js): like a person, who skirts the big
+ * obstacles by eye rather than pricing every way there. A greedy search can
+ * come upon a cheaper way into a cell it has already searched onward from;
+ * it keeps the way it first took, since the steps on from the cell were
+ * judged by it (which way a line came in decides where it may turn, see
+ * `mayStepInZone`).
+ *
+ * `maxSearched` caps the work outright: a search that has looked at that
+ * many cells without reaching its targets gives up, and the targets it has
+ * not reached cost Infinity, with no line. A town walled off by other
+ * players' track would otherwise be searched for over every cell that can
+ * be reached.
+ *
  * @param {Object} board - From `searchBoard`
  * @param {Array<{lat: number, lng: number}>} sources - Where the player may
  *   start building (see `startPoints` in trackBuilder.js)
  * @param {Object} [options]
  * @param {Array<{lat: number, lng: number}>} [options.targets] - The only
  *   points that will be asked about; without them, the whole grid is searched
- * @returns {{costTo: Function, lineTo: Function}} `costTo(point)` is what
- *   the cheapest line to a point costs (Infinity if none can reach it);
- *   `lineTo(point)` is that line's points, from its start to the point
- *   itself, or null. Both throw for a point that was not among the targets
- *   of a search that stopped early, which cannot answer for it.
+ * @param {number} [options.greed=1] - How hard a search for one target
+ *   presses toward it (see above); 1 or more
+ * @param {number} [options.maxSearched=Infinity] - The most cells to look
+ *   at before giving up (see above)
+ * @returns {{costTo: Function, lineTo: Function, searched: number}}
+ *   `costTo(point)` is what the line found to a point costs (Infinity if
+ *   none can reach it); `lineTo(point)` is that line's points, from its
+ *   start to the point itself, or null. Both throw for a point that was not
+ *   among the targets of a search that stopped early, which cannot answer
+ *   for it. `searched` is how many cells the search looked onward from: the
+ *   measure of the work it did.
  */
-export function costField(board, sources, { targets } = {}) {
+export function costField(board, sources, { targets, greed = 1, maxSearched = Infinity } = {}) {
   const {
     grid,
     rules,
@@ -822,8 +868,13 @@ export function costField(board, sources, { targets } = {}) {
   let unreached = targetCells.size
   // The one cell headed for, for the A* estimate, or -1 to spread out evenly
   const goal = targetCells.size === 1 ? [...targetCells][0] : -1
-  const estimate = (index) => (goal === -1 ? 0 : stepsBetween(grid, index, goal) * minStep)
+  const perStepLeft = minStep * greed
+  const estimate = (index) => (goal === -1 ? 0 : stepsBetween(grid, index, goal) * perStepLeft)
   let stoppedEarly = false
+  // Whether it gave up, having looked at `maxSearched` cells
+  let gaveUp = false
+  // Cells the search has looked onward from (see `searched` above)
+  let searched = 0
 
   const mayEnter = (index) => index !== -1 && isOpen[index]
   // Which steps cut across land outside the region (see `borderSteps`)
@@ -893,7 +944,13 @@ export function costField(board, sources, { targets } = {}) {
   while (frontier.size) {
     const state = frontier.pop()
     if (settled[state]) continue
+    if (searched >= maxSearched) {
+      gaveUp = true
+      stoppedEarly = true
+      break
+    }
     settled[state] = 1
+    searched++
     const index = Math.floor(state / STATES)
     if (targetCells.has(index) && !isReached[index]) {
       isReached[index] = 1
@@ -938,6 +995,10 @@ export function costField(board, sources, { targets } = {}) {
         (startsCrossing ? waterCrossing : 0) +
         (STEP_COST + (isBeside[next] ? BESIDE_PENALTY : 0)) * priceScale
       const nextState = pack(next, nextWater, nextBeside)
+      // A state already searched onward from keeps the way it was reached
+      // (see the notes on `greed` above); without greed, none is ever
+      // reached more cheaply after
+      if (settled[nextState]) return
       if (here + step < cost[nextState]) {
         cost[nextState] = here + step
         previous[nextState] = state
@@ -971,14 +1032,14 @@ export function costField(board, sources, { targets } = {}) {
 
   function costTo(point) {
     const index = askedCell(point)
-    if (index === -1) return Infinity
+    if (index === -1 || (gaveUp && !isReached[index])) return Infinity
     const best = bestState(index)
     return best === -1 ? Infinity : cost[best]
   }
 
   function lineTo(point) {
     const index = askedCell(point)
-    if (index === -1) return null
+    if (index === -1 || (gaveUp && !isReached[index])) return null
     const best = bestState(index)
     if (best === -1) return null
 
@@ -995,7 +1056,7 @@ export function costField(board, sources, { targets } = {}) {
     return line.length === 2 && kmBetween(line[0], line[1]) === 0 ? null : line
   }
 
-  return { costTo, lineTo }
+  return { costTo, lineTo, searched }
 }
 
 /**

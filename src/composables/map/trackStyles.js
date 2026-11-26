@@ -81,3 +81,20 @@ export const BRIDGE_POST_STYLE = {
   fillOpacity: 1,
   snapIgnore: true
 }
+
+/**
+ * The glow under the track a player built on their last turn, while they
+ * are picked out in the Plan view (see useSpotlight.js): a wide band of pale
+ * lamplight under the ties, so the newest track stands out from the rest of
+ * their network without changing color. Not clickable, and kept out of
+ * Geoman's snapping, like the ties.
+ */
+export const LATEST_GLOW_STYLE = {
+  color: '#ffe680',
+  weight: TIES_STYLE.weight + 10,
+  opacity: 0.85,
+  lineCap: 'round',
+  lineJoin: 'round',
+  interactive: false,
+  snapIgnore: true
+}

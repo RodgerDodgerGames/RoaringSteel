@@ -233,14 +233,17 @@ describe('useBot', () => {
     })
 
     it('should throw in a hand no demand of which can be worked toward', () => {
-      // Past the building rounds
+      // Past the building rounds, with next to no cash. Track is costed by
+      // straight line, which cannot see that Kauri is out of reach, but no
+      // demand can be connected for a dollar wherever its towns are.
       useGameStore().setGameState({ turn: gameRules.buildingRounds })
+      usePlayerStore().players[0].cash = 1
 
       const report = useBot().playTurn(1)
 
       expect(report).toMatchObject({ endedTurn: true, errors: [] })
       expect(report.events).toEqual([{ type: 'discard' }])
-      // Every line is in the trace, each rejected: Kauri is out of reach
+      // Every line is in the trace, each rejected
       expect(report.trace.demands).toHaveLength(9)
       expect(report.trace.demands.every(({ rejected }) => rejected)).toBe(true)
       expect(
@@ -254,7 +257,13 @@ describe('useBot', () => {
       const report = useBot().playTurn(1)
 
       expect(report).toMatchObject({ endedTurn: false, errors: [] })
-      // With nothing worth building toward, it builds nothing
+      // Straight lines cannot see that Kauri is out of reach, so the bot
+      // starts there, where its demands want deliveries; no track can get out
+      // of it, so it gives up each town it tries for the turn, and builds
+      // nothing
+      expect(report.trace.build.length).toBeGreaterThan(0)
+      report.trace.build.forEach((step) => expect(step).toMatchObject({ noLine: true }))
+      expect(report.trace.startCity).toBe('Kauri')
       expect(useTrackStore().segments).toEqual([])
     })
 

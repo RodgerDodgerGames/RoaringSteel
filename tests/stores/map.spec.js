@@ -293,13 +293,40 @@ describe('Map Store', () => {
       expect(mapStore.viewMode).toBe(PLAN_VIEW)
     })
 
-    it("should hand a person their own view after a computer player's turn", () => {
+    it("should show a person the Plan view after a computer player's turn, keeping their Build spot", () => {
       lookOverDenver()
       mapStore.passView(ann, bot)
       mapStore.passView(bot, ann)
 
-      expect(mapStore.viewMode).toBe(BUILD_VIEW)
+      // The Plan view, to see what the computer player did...
+      expect(mapStore.viewMode).toBe(PLAN_VIEW)
+      // ...and their own spot for when they open the Build view
+      expect(mapStore.mapZoom).toBe(9)
       expect(mapStore.mapCenter).toEqual([39.7, -105])
+    })
+
+    it('should keep a computer player picked out as the turn passes to a person', () => {
+      mapStore.setSpotlight([bot.id])
+
+      mapStore.passView(bot, ann)
+
+      expect(mapStore.spotlitIds).toEqual([bot.id])
+    })
+
+    it('should keep what a person picked out when they play again', () => {
+      mapStore.setSpotlight([bob.id])
+
+      mapStore.passView(ann, ann)
+
+      expect(mapStore.spotlitIds).toEqual([bob.id])
+    })
+
+    it("should put the Plan view back as it always looks once a person's turn ends", () => {
+      mapStore.setSpotlight([bot.id, bob.id])
+
+      mapStore.passView(ann, bob)
+
+      expect(mapStore.spotlitIds).toEqual([])
     })
 
     it('should keep no view for a computer player', () => {
@@ -329,6 +356,18 @@ describe('Map Store', () => {
       mapStore.passView(ann, bob)
 
       expect(mapStore.viewHandoffs).toBe(before + 1)
+    })
+
+    it('should not nudge the map when the Plan view hands on to the Plan view', () => {
+      // Fitting the same whole region again would only lay out every town's
+      // name again, on every computer player's turn
+      const before = mapStore.viewHandoffs
+
+      mapStore.passView(ann, bot)
+      mapStore.passView(bot, bot)
+
+      expect(mapStore.viewMode).toBe(PLAN_VIEW)
+      expect(mapStore.viewHandoffs).toBe(before)
     })
 
     it('should drop a point the Build view was to open over', () => {
@@ -402,6 +441,53 @@ describe('Map Store', () => {
       expect(mapStore.mapCenter).toEqual([35, -80])
       expect(mapStore.isDrawingActive).toBe(true)
       expect(mapStore.townsLayer).toEqual(mockLayer)
+    })
+  })
+
+  describe('picking players out', () => {
+    it('should pick a player out, and put them back on a second toggle', () => {
+      mapStore.toggleSpotlight(2)
+      mapStore.toggleSpotlight(1)
+
+      expect(mapStore.spotlitIds).toEqual([2, 1])
+
+      mapStore.toggleSpotlight(2)
+
+      expect(mapStore.spotlitIds).toEqual([1])
+    })
+
+    it('should pick out exactly the players given', () => {
+      mapStore.toggleSpotlight(3)
+
+      mapStore.setSpotlight([1, 2])
+
+      expect(mapStore.spotlitIds).toEqual([1, 2])
+    })
+
+    it('should pick out everyone with "All", and put them all back with it again', () => {
+      mapStore.toggleSpotlight(2)
+      expect(mapStore.isSpotlightAll([1, 2, 3])).toBe(false)
+
+      mapStore.toggleSpotlightAll([1, 2, 3])
+
+      expect(mapStore.spotlitIds).toEqual([1, 2, 3])
+      expect(mapStore.isSpotlightAll([1, 2, 3])).toBe(true)
+
+      mapStore.toggleSpotlightAll([1, 2, 3])
+
+      expect(mapStore.spotlitIds).toEqual([])
+    })
+
+    it('should never show "All" pressed for no players', () => {
+      expect(mapStore.isSpotlightAll([])).toBe(false)
+    })
+
+    it('should pick nobody out after a reset', () => {
+      mapStore.setSpotlight([1])
+
+      mapStore.reset()
+
+      expect(mapStore.spotlitIds).toEqual([])
     })
   })
 })

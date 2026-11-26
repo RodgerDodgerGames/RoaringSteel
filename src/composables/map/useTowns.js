@@ -22,6 +22,9 @@
  * those icons are the only ones shown. While a line is pointed at, the rest
  * of the towns are dimmed.
  *
+ * When players are picked out in the Plan view (see useSpotlight.js), the
+ * towns on their networks are marked as such, and every other town fades.
+ *
  * While the train of the person whose turn it is stands in a town where it
  * may load, that town's commodity icons are shown in either view, ringed,
  * and clicking one picks the load up (see the train stop store).
@@ -50,6 +53,7 @@ import { useDemandCardsStore } from '@/stores/demandCards'
 import { useTrainStopStore } from '@/stores/trainStop'
 import { useTrainsStore } from '@/stores/trains'
 import { PLAN_VIEW } from '@/composables/map/mapViews'
+import { useSpotlight } from '@/composables/map/useSpotlight'
 import { escapeHtml } from '@/composables/utils'
 import { demandMarks } from '@/composables/map/demandMarks'
 import {
@@ -96,6 +100,19 @@ const TRAIN_TOWN_CLASS = 'has-train'
 
 /** Class on the map while a demand line is pointed at, which dims the rest */
 const HOVERING_CLASS = 'is-demand-hovering'
+
+/**
+ * Class on the map while players are picked out in the Plan view, which
+ * fades whatever is not theirs (see useSpotlight.js and map.css)
+ */
+export const SPOTLIGHT_CLASS = 'is-spotlight'
+
+/**
+ * Class on whatever stays clear while players are picked out: here, every
+ * town dot, name and commodity icon of a town on their networks. Track and
+ * trains use it too (see useBuildTrack.js and trainMarkers.js).
+ */
+export const SPOTLIT_CLASS = 'is-spotlit'
 
 /**
  * How far a town's commodity icons are lifted above its neighbors' while one
@@ -174,6 +191,7 @@ export function useTowns() {
   const demandCardsStore = useDemandCardsStore()
   const trainStopStore = useTrainStopStore()
   const trainsStore = useTrainsStore()
+  const spotlight = useSpotlight()
 
   /**
    * The town the train can load in from the map, with the commodities it can
@@ -211,6 +229,10 @@ export function useTowns() {
    *
    * The names of marked towns, and of towns with a train in them, show even
    * where the Plan view's layout hid them.
+   *
+   * While players are picked out (see useSpotlight.js), the towns on their
+   * networks are marked as spotlit, names and all — which shows their names
+   * the same way — and the map is flagged so the rest fade (see map.css).
    */
   function showMarks() {
     if (!townsMap) return
@@ -219,24 +241,30 @@ export function useTowns() {
     const isPlanView = mapStore.viewMode === PLAN_VIEW
     const pickable = pickableIcons()
     const trainTowns = trainTownIds()
+    const spotlitTowns = spotlight.value?.townIds ?? new Set()
 
     townsLayer.value.eachLayer((marker) => {
       const { name, msa } = marker.feature.properties
       const isMarked = Boolean(destinations[name] || producers[name])
+      const isSpotlit = spotlitTowns.has(msa)
       setMark(marker.getElement(), isMarked, destinations[name])
+      marker.getElement().classList.toggle(SPOTLIT_CLASS, isSpotlit)
       const nameElement = marker.getTooltip()?.getElement()
       nameElement?.classList.toggle(MARKED_CLASS, isMarked)
       nameElement?.classList.toggle(TRAIN_TOWN_CLASS, trainTowns.has(msa))
+      nameElement?.classList.toggle(SPOTLIT_CLASS, isSpotlit)
     })
 
     commodityMarkers.forEach(({ town, marker }) => {
       const isTrainHere = pickable !== null && pickable.townId === town.msa
+      const isSpotlit = spotlitTowns.has(town.msa)
       // One icon per industry, in the same order
       const icons = marker.getElement().querySelectorAll('.commodity-icon')
       town.industries.forEach(({ name }, i) => {
         const colors = producers[town.name]?.[name]
         const isPickable = isTrainHere && pickable.industries.has(name)
         setMark(icons[i], Boolean(colors), colors)
+        icons[i].classList.toggle(SPOTLIT_CLASS, isSpotlit)
         icons[i].classList.toggle(PICKABLE_CLASS, isPickable)
         icons[i].title = isPickable ? `Pick up ${name}` : name
         // The train's town shows all it makes, so the player can load from it
@@ -247,9 +275,12 @@ export function useTowns() {
     })
 
     townsMap.getContainer().classList.toggle(HOVERING_CLASS, isHovering)
+    townsMap.getContainer().classList.toggle(SPOTLIGHT_CLASS, spotlight.value !== null)
   }
 
   watch(() => demandCardsStore.markedLines, showMarks)
+  // Players picked out or put back, or their networks grown
+  watch(spotlight, showMarks)
   // Keyed on what can be loaded where, so the marks are not redrawn for
   // every change to the train or the hand that leaves that alone
   watch(() => {

@@ -47,9 +47,9 @@ import { useTurn } from '@/composables/useTurn'
 import { useVictory } from '@/composables/victory'
 import { townKey } from '@/composables/network'
 import { botStartTowns } from '@/composables/startRule'
-import { botKindOr } from '@/config/botKinds'
+import { BOT_KINDS, botKindOr } from '@/config/botKinds'
 import { searchBoard, costField, planLine, affordableSection, townsByCell } from './botPathfinder'
-import { straightRouter } from './botStraightLine'
+import { straightCosts, straightRouter } from './botStraightLine'
 import {
   upgradeFor,
   demandLines,
@@ -137,12 +137,16 @@ export function useBot() {
    * for one look at the board: given what the look shares (`look`), a
    * function that, given where the player may start building, hands back
    * `costTo(point)`, what track to a point would cost, and `lineTo(point)`,
-   * the line they would build there as `{line, route, blocked}` (see
-   * `straightRouter`).
+   * the line they would build there as `{line, route, blocked, searched}`
+   * (see `straightRouter`; `searched` is how many cells a search looked at,
+   * where one was made).
    *
-   * - Standard: one search from the starting places out to every town the
-   *   player could build into answers every cost, and the line to a town is
-   *   planned from it (see `planLine`).
+   * Every kind costs track by straight line, as a person would by eye (see
+   * `straightCosts`); they differ in the line they build:
+   * - Standard: a greedy search for the one town it is building toward,
+   *   which skirts the big obstacles but settles for the first line that
+   *   gets there (see `costField` and the kind's `routeGreed`), and gives up
+   *   on a town it cannot find a way to within the kind's `searchLimit`.
    * - Fast: straight lines, searched only where one breaks a rule (see
    *   botStraightLine.js).
    *
@@ -150,37 +154,42 @@ export function useBot() {
    */
   const ROUTERS = {
     standard: (look) => (sources) => {
-      const field = costField(look.board(), sources, { targets: look.townPoints })
+      const { straightTo, costTo } = straightCosts({
+        grid: look.rules.grid,
+        sources,
+        ...look.pricing
+      })
       return {
-        costTo: (point) => field.costTo(point),
+        costTo,
         lineTo: (point) => {
+          const { routeGreed: greed, searchLimit } = BOT_KINDS.standard
+          // How far it looks before giving up: so many cells for each cell
+          // of the straight way there
+          const span = straightTo(point).line?.length ?? 0
+          const maxSearched = Math.max(searchLimit.atLeast, searchLimit.perCell * span)
+          const field = costField(look.board(), sources, { targets: [point], greed, maxSearched })
           const line = planLine(look.board(), sources, point, field)
-          return { line, route: line ? 'search' : null, blocked: null }
+          return { line, route: line ? 'search' : null, blocked: null, searched: field.searched }
         }
       }
     },
-    fast: (look) => {
-      const townIn = townsByCell(townsStore.towns, look.rules.grid)
-      const price = (points) => builder.priceSection(points).total
-      return (sources) =>
-        straightRouter({ rules: look.rules, sources, townIn, price, board: look.board })
-    }
+    fast: (look) => (sources) =>
+      straightRouter({ rules: look.rules, sources, ...look.pricing, board: look.board })
   }
 
   /**
    * How a kind of computer player plans track, for one look at the board
    * (see `ROUTERS`). What the look shares between every router made from it:
-   * the build rules as they stand, every town the player could build into
-   * (`townPoints`), and the search's board, worked out the first time any
-   * router needs it — so a Fast Bot whose straight lines all keep to the
-   * rules never works it out at all.
+   * the build rules as they stand, what straight lines need to be priced
+   * (`pricing`: the town in each town cell, and the track builder's price),
+   * and the search's board, worked out the first time any router needs it —
+   * so a look that plans no line, or a Fast Bot whose straight lines all
+   * keep to the rules, never works it out at all.
    *
    * @param {string} kind - The computer player's kind (a key of BOT_KINDS)
-   * @param {Array<{lat: number, lng: number}>} townPoints - Every town the
-   *   player could build into
    * @returns {Function} (sources) => {costTo, lineTo}
    */
-  function routerFor(kind, townPoints) {
+  function routerFor(kind) {
     if (!ROUTERS[kind]) {
       throw new Error(`No way of planning track for computer players of kind ${kind}`)
     }
@@ -188,7 +197,10 @@ export function useBot() {
     let board = null
     const look = {
       rules,
-      townPoints,
+      pricing: {
+        townIn: townsByCell(townsStore.towns, rules.grid),
+        price: (points) => builder.priceSection(points).total
+      },
       board: () => (board ??= searchBoard(rules, townsStore.towns))
     }
     return ROUTERS[kind](look)
@@ -199,9 +211,8 @@ export function useBot() {
    * would build from, what track to anywhere would cost and the line they
    * would build there (by their kind, see `routerFor`), every demand in hand
    * weighed up (see `reviewDemands`) and those worth working toward (see
-   * `workableDemands`). For the Standard bot this runs searches over the
-   * whole grid, so it is only asked for when building or deciding whether to
-   * throw in the hand.
+   * `workableDemands`). Costs are straight-line prices, so this is cheap;
+   * no search is made until a line is asked for.
    *
    * A player with track builds on from it, which keeps their network in one
    * piece so the train can reach all of it. A player with none yet picks a
@@ -221,15 +232,10 @@ export function useBot() {
   function survey(playerId) {
     const held = holdings(playerId)
 
-    // Every question the plan asks of a search is what track to some town
-    // would cost, or the line there, so each search stops once it has
-    // reached every town. A town full to the player (see townLimits.js) can
-    // never be reached, so it is left out: the search would otherwise go on
-    // over the whole grid looking for it, and its track costs Infinity
-    // without asking.
+    // A town full to the player (see townLimits.js) can never be reached,
+    // so its track costs Infinity without asking
     const open = new Set(builder.openTowns(playerId))
-    const townPoints = [...open].map(pointOf)
-    const routeFrom = routerFor(kindOf(playerId), townPoints)
+    const routeFrom = routerFor(kindOf(playerId))
 
     /** The plan if the player builds from these points */
     const planFrom = (sources, isJoined) => {
@@ -561,7 +567,9 @@ export function useBot() {
    * was found (`route`: 'straight' or 'search', see `routerFor`) against
    * what was built (`built`, `builtCells`), or `noLine` when no buildable
    * line reaches the town. For a Fast Bot whose straight line broke a build
-   * rule, `straightBlocked` names the rule (a `lineBlock` reason). The first
+   * rule, `straightBlocked` names the rule (a `lineBlock` reason). Where a
+   * search was made for the line, `searched` is how many cells it looked at
+   * (see `costField`), the measure of its work. The first
    * try also records the demands as weighed up for building (see
    * `playTurn`).
    *
@@ -593,8 +601,9 @@ export function useBot() {
       if (budget <= 0) return 'no cash to spare above what winning needs'
 
       // Planned as the survey costed it, by the player's kind
-      const { line, route, blocked } = picture.lineTo(pointOf(target.town))
+      const { line, route, blocked, searched } = picture.lineTo(pointOf(target.town))
       if (blocked) step.straightBlocked = blocked
+      if (searched !== undefined) step.searched = searched
       if (!line) {
         step.noLine = true
         given.add(target.town.msa)

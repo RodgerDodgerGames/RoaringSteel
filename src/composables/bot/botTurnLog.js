@@ -117,7 +117,9 @@ function buildLines(steps) {
     if (step.noLine) return `${aim} — no buildable line reaches it, given up for this turn`
     if (step.linePrice === undefined) return aim
     const kind = step.route === 'straight' ? 'straight line' : 'whole line'
-    const line = `${kind} ${money(step.linePrice)} over ${step.lineCells} cells`
+    // How much searching it took, where the line was searched for
+    const work = step.searched === undefined ? '' : ` (${step.searched} cells searched)`
+    const line = `${kind} ${money(step.linePrice)} over ${step.lineCells} cells${work}`
     if (step.built === undefined) return `${aim} — ${line}, nothing built`
     return `${aim} — ${line}; built ${money(step.built)} over ${step.builtCells} cells`
   })

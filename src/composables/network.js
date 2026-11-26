@@ -514,14 +514,17 @@ export function shortestRoutes(network, position, { owners = null } = {}) {
       .forEach((edge) => offer(here, { from: here, ...edge }, km + edge.km, key))
   }
 
-  // Each node's route, read back from its arrival through the ones before
+  // Each node's route, read back from its arrival through the ones before.
+  // Read last step first and turned round once at the end: putting each
+  // step at the front as it is read would copy the route over at every
+  // step, and with a route to every node of a long network that adds up.
   const best = new Map()
   nearest.forEach((key, node) => {
     const steps = []
     for (let at = key; at !== null; at = arrivals.get(at).previous) {
-      steps.unshift(arrivals.get(at).step)
+      steps.push(arrivals.get(at).step)
     }
-    best.set(node, { km: arrivals.get(key).km, steps })
+    best.set(node, { km: arrivals.get(key).km, steps: steps.reverse() })
   })
 
   // A train already standing on a node has nowhere to go to reach it

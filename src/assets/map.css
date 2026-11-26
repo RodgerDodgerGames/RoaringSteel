@@ -81,10 +81,11 @@
 
 /* A town name the Plan view found no clear spot for (see townNames.js) is
    hidden, and shows again below its dot while the town is hovered, marked
-   by a demand line, or has a train in it. Hidden with visibility, not
+   by a demand line, has a train in it, or is on the network of a player
+   picked out in the Plan view (see useSpotlight.js). Hidden with visibility, not
    display, so it can still be measured when the names are laid out again.
    Shown again it is likely over another name, so it is lifted above them. */
-.town-tooltip.is-name-hidden:not(.is-hovered, .is-demand-marked, .has-train) {
+.town-tooltip.is-name-hidden:not(.is-hovered, .is-demand-marked, .has-train, .is-spotlit) {
   visibility: hidden;
 }
 
@@ -197,6 +198,58 @@
    which only `!important` can override. */
 .is-demand-hovering .town-tooltip:not(.is-demand-marked) {
   opacity: 0.25 !important;
+}
+
+/*
+  Players picked out in the Plan view (see useSpotlight.js). While anyone
+  is, the map has the is-spotlight class, and what is theirs is marked
+  is-spotlit: the towns on their networks, their track and their trains.
+  Everything else fades back, the names of rivers and lakes too. Names are
+  set with !important, as above.
+*/
+.is-spotlight .marker:not(.is-spotlit),
+.is-spotlight .commodity-icon:not(.is-spotlit),
+.is-spotlight .train-marker:not(.is-spotlit) {
+  opacity: 0.2;
+}
+
+.is-spotlight .town-tooltip:not(.is-spotlit) {
+  opacity: 0.2 !important;
+}
+
+.is-spotlight .water-label {
+  opacity: 0.25;
+}
+
+/* Other players' track: rails, ties and bridges, in the panes they are drawn
+   in (see TRACK_PANES in useBuildTrack.js) */
+.is-spotlight .leaflet-trackTies-pane path:not(.is-spotlit),
+.is-spotlight .leaflet-trackBridges-pane path:not(.is-spotlit),
+.is-spotlight .leaflet-trackRails-pane path:not(.is-spotlit) {
+  opacity: 0.15;
+}
+
+/* A picked-out player's train: a ring of lamplight pulses out from it, so
+   where it stands is easy to find. An animation outranks the disc's own
+   inline shadow, so the shadow is repeated in every frame. */
+.train-marker.is-spotlit > span {
+  animation: train-spotlight 1.6s ease-out infinite;
+}
+
+@keyframes train-spotlight {
+  from {
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6), 0 0 0 0 rgba(255, 230, 128, 0.95);
+  }
+  to {
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6), 0 0 0 16px rgba(255, 230, 128, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .train-marker.is-spotlit > span {
+    animation: none;
+    box-shadow: 0 0 0 4px rgba(255, 230, 128, 0.95), 0 1px 4px rgba(0, 0, 0, 0.6) !important;
+  }
 }
 
 /*

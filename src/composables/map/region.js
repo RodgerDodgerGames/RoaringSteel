@@ -82,6 +82,7 @@ export function regionTest(region) {
           )
   if (canKeep) regionTests.set(raw, test)
   regionOutlines.set(test, outlineOf(features))
+  regionPieces.set(test, piecesOf(features))
   return test
 }
 
@@ -91,6 +92,29 @@ export function regionTest(region) {
  * @type {WeakMap<Function, Array<Array<{lat: number, lng: number}>>>}
  */
 const regionOutlines = new WeakMap()
+
+/**
+ * The pieces of the region each test was made for (see `regionCells`), by
+ * the test.
+ * @type {WeakMap<Function, Array<Array<Array<{lat: number, lng: number}>>>>}
+ */
+const regionPieces = new WeakMap()
+
+/**
+ * Each polygon of a region on its own — a piece of the region, with its
+ * outer edge first and the edge of every hole in it after — as rings of
+ * points.
+ * @param {Array<Object>} features - Polygon and MultiPolygon features (see
+ *   `regionPolygons`)
+ * @returns {Array<Array<Array<{lat: number, lng: number}>>>} The pieces
+ */
+function piecesOf(features) {
+  return features
+    .flatMap(({ geometry }) =>
+      geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates
+    )
+    .map((rings) => rings.map((ring) => ring.map(([lng, lat]) => ({ lat, lng }))))
+}
 
 /**
  * Every ring of a region's polygons — each piece's outer edge and the edge
@@ -121,4 +145,84 @@ function outlineOf(features) {
  */
 export function regionOutline(isInRegion) {
   return regionOutlines.get(isInRegion) ?? null
+}
+
+/**
+ * Which cells of a grid have their center inside the region a test was made
+ * for (see `regionTest`).
+ *
+ * Testing every cell's center against a state outline of thousands of
+ * points, one by one, took seconds on a full-size board, and every game's
+ * first computer player turn waited on it (see `regionMask` in
+ * botPathfinder.js). This works a row at a time instead, one piece of the
+ * region (a polygon) after another: the line through a row's cell centers
+ * crosses the piece's border at a few points, and the cells between the
+ * first crossing and the second are inside, between the second and the
+ * third outside, and so on. Counting crossings of the piece's outer edge
+ * and its holes alike puts a hole's cells outside. A cell inside any piece
+ * is inside the region, as the test has it — even where two pieces overlap
+ * (neighboring states whose borders were drawn a little differently), which
+ * counting the crossings of every piece's border together would get wrong.
+ *
+ * With no region at all, every cell on the board is inside. A test
+ * `regionTest` did not make has no known border, and is asked about each
+ * cell's center in turn.
+ *
+ * @param {Object} grid - The grid (see cellGrid.js)
+ * @param {Function} isInRegion - A region test
+ * @returns {Uint8Array} Per cell, 1 if it is on the board and its center is
+ *   inside the region, 0 otherwise
+ */
+export function regionCells(grid, isInRegion) {
+  const { rows, cols, south, west, latStep, lngStep, present } = grid
+  const inside = new Uint8Array(present.length)
+  const pieces = regionPieces.get(isInRegion)
+
+  if (!pieces) {
+    for (let index = 0; index < present.length; index++) {
+      const lat = south + (Math.floor(index / cols) + 0.5) * latStep
+      const lng = west + ((index % cols) + 0.5) * lngStep
+      inside[index] = present[index] && isInRegion({ lat, lng }) ? 1 : 0
+    }
+    return inside
+  }
+  // No region at all: nowhere is outside
+  if (pieces.length === 0) {
+    for (let index = 0; index < present.length; index++) inside[index] = present[index] ? 1 : 0
+    return inside
+  }
+
+  pieces.forEach((rings) => {
+    // Every edge of the piece's rings that is not level (a level edge is
+    // never crossed by a row's line, only run along)
+    const edges = rings.flatMap((ring) =>
+      ring
+        .map((from, i) => [from, ring[(i + 1) % ring.length]])
+        .filter(([from, to]) => from.lat !== to.lat)
+    )
+
+    for (let row = 0; row < rows; row++) {
+      const lat = south + (row + 0.5) * latStep
+      // Where the row's line crosses the piece's border, west to east. An
+      // edge counts as crossed when one end is on or below the line and the
+      // other above, so a line through a corner counts it once, not twice.
+      const crossings = edges
+        .filter(([from, to]) => from.lat <= lat !== to.lat <= lat)
+        .map(
+          ([from, to]) => from.lng + ((lat - from.lat) * (to.lng - from.lng)) / (to.lat - from.lat)
+        )
+        .sort((a, b) => a - b)
+      // Inside between each odd crossing and the even one after it: the
+      // cells whose centers, west + (col + 0.5) × lngStep, lie between the two
+      for (let k = 0; k + 1 < crossings.length; k += 2) {
+        const first = Math.max(0, Math.floor((crossings[k] - west) / lngStep - 0.5) + 1)
+        const last = Math.min(cols - 1, Math.ceil((crossings[k + 1] - west) / lngStep - 0.5) - 1)
+        for (let col = first; col <= last; col++) {
+          const index = row * cols + col
+          if (present[index]) inside[index] = 1
+        }
+      }
+    }
+  })
+  return inside
 }

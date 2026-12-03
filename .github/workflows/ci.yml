@@ -1,10 +1,24 @@
 name: CI
 
+# Lint, test and build every push to `dev` and `main` and every PR into
+# `main`. A push that passes is then deployed to Cloudflare, shipping the
+# exact build that was just tested (see "Deploying" in README.md):
+#   dev  -> the preview site, dev.roaringsteel.com
+#   main -> the public site, roaringsteel.com
+
 on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, dev]
+
+# One run per branch at a time (PRs each get their own group). A newer push
+# waits for the running one rather than interrupting it, and while it waits
+# GitHub drops any older run still queued, so deploys always land in push
+# order and an older build can never overwrite a newer one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -28,3 +42,54 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # Hand the tested build to the deploy job. PRs don't deploy, so they
+      # don't need it.
+      - name: Keep the build for deploying
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    # Shows each deploy, with a link to the site, on the repo's
+    # "Deployments" page.
+    environment:
+      name: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
+      url: ${{ github.ref_name == 'main' && 'https://roaringsteel.com' || 'https://dev.roaringsteel.com' }}
+    steps:
+      # The checkout brings wrangler.jsonc; npm ci brings the Wrangler
+      # version pinned in package-lock.json.
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Fetch the tested build
+        uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist/
+
+      # The top level of wrangler.jsonc is production (`--env=""` picks it
+      # explicitly); `--env preview` is the preview site. The commit is
+      # recorded on the deploy, so `npx wrangler deployments list` shows
+      # which commit each one was.
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then target=""; else target=preview; fi
+          npx wrangler deploy --env="$target" --message "$GITHUB_REF_NAME ${GITHUB_SHA::7}"

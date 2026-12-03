@@ -1,0 +1,46 @@
+// Cloudflare deploy settings for Roaring Steel (see "Deploying" in README.md).
+//
+// The site is static files only: `npm run build` writes them to dist/, and
+// Cloudflare's Workers static assets serves them. There is no Worker script.
+//
+// Two copies of the site, each its own Worker:
+// - The top level is production, "roaring-steel", on roaringsteel.com.
+//   GitHub Actions deploys it from `main`.
+// - `env.preview` is "roaring-steel-preview", on dev.roaringsteel.com.
+//   GitHub Actions deploys it from `dev`. public/_headers keeps search
+//   engines from listing it.
+//
+// Settings like `routes` are not inherited by environments, so each copy
+// spells out its own.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "roaring-steel",
+  // The Workers runtime version the site is pinned to. Only matters for
+  // Worker code, which the site has none of; bump it whenever convenient.
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // The game is one page with no client-side routes, so an address that
+    // isn't a file is a plain 404 rather than the game's page.
+    "not_found_handling": "none"
+  },
+  // Serve only on our own domain: no <name>.workers.dev address and no
+  // per-version preview addresses for people to stumble onto.
+  "workers_dev": false,
+  "preview_urls": false,
+  // Custom Domains: Cloudflare creates the DNS records and certificates.
+  // www is attached so it has a DNS record and certificate; a Cloudflare
+  // redirect rule (set up in the dashboard, see README.md) sends it on to
+  // roaringsteel.com before it ever reaches the site.
+  "routes": [
+    { "pattern": "roaringsteel.com", "custom_domain": true },
+    { "pattern": "www.roaringsteel.com", "custom_domain": true }
+  ],
+  "env": {
+    "preview": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "dev.roaringsteel.com", "custom_domain": true }]
+    }
+  }
+}

@@ -44,6 +44,7 @@
     "sass": "^1.103.1",
     "vite": "^8.2.2",
     "vite-plugin-vue-devtools": "^8.2.1",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "wrangler": "^4.170.0"
   }
 }

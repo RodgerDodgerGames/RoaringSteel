@@ -163,20 +163,13 @@ $timetable-accent: #e8d19f; // a shade deeper than the paper, for light buttons
 /// 5. Fonts
 /////////////////////////////////////////////////////////////
 
-// From Google Fonts:
+// From Google Fonts, loaded in ./fonts.js (which also lists the weights):
 // - Averia Serif Libre: the body text and the side panel (Bulma's
 //   $family-primary, section 2)
 // - Barlow Semi Condensed: labels and buttons
 // - Oswald: not in use; kept for its is-family-oswald class below
 // - Rye: the game's name in the top bar
 // - Libre Baskerville: town names on the map, in capitals
-//
-// How each font's weights are asked for depends on the font. A variable
-// font, such as Oswald, takes a range (`wght@400..700`). A static font takes
-// a list of the weights it has (`wght@400;500;600;700`): asked for a range,
-// Google leaves a static font out of the stylesheet without any error, and
-// the text falls back to the browser's default font.
-@import url('https://fonts.googleapis.com/css2?family=Averia+Serif+Libre:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&family=Libre+Baskerville:wght@400;700&family=Oswald:wght@400..700&family=Rye&family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap');
 
 // From 1001 Fonts, downloaded into ./fonts (each folder keeps its license).
 // They're loaded so any font slot below, or an is-family-* class, can use

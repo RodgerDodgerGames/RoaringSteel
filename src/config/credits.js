@@ -103,7 +103,7 @@ export const CREDIT_GROUPS = [
       {
         name: 'Google Fonts',
         url: 'https://fonts.google.com/',
-        note: 'The Rye, Oswald, Averia Serif Libre and Libre Baskerville typefaces'
+        note: 'The Rye, Oswald, Averia Serif Libre, Barlow Semi Condensed and Libre Baskerville typefaces'
       },
       {
         name: '1001 Fonts',

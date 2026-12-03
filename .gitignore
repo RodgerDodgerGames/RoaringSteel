@@ -34,3 +34,6 @@ coverage
 *.sw?
 
 *.tsbuildinfo
+
+# Wrangler (Cloudflare deploy tool) local state
+.wrangler

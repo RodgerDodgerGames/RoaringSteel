@@ -1,0 +1,25 @@
+# Response headers for the deployed site (Cloudflare Workers static assets).
+# Vite copies this file from public/ into dist/ as-is. Rules apply in order;
+# a request matching several rules gets the headers from all of them.
+
+# Every response: basic browser hardening.
+# - nosniff: browsers trust our declared file types instead of guessing.
+# - Referrer-Policy: other sites see only "roaringsteel.com", never the page.
+# - Permissions-Policy: the game uses none of these, so nothing embedded in
+#   it can ask for them either.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+
+# Vite's build output. Every file name carries a hash of its contents, so a
+# changed file gets a new name and browsers may keep these forever.
+# Files outside /assets (index.html, /data/*.json) keep Cloudflare's default:
+# browsers check back for a newer copy.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# The preview site (built from `dev`) is open to anyone with the link, but
+# search engines are told not to list it.
+https://dev.roaringsteel.com/*
+  X-Robots-Tag: noindex

@@ -22,6 +22,70 @@ npm run build      # production build
 See [docs/workflow.md](docs/workflow.md) for how work moves from issue to merge, and
 [docs/codebase_analysis.md](docs/codebase_analysis.md) for a technical analysis of the codebase (dated December 2025).
 
+## Deploying
+
+The site is static files served by Cloudflare (Workers static assets). GitHub
+Actions (`.github/workflows/ci.yml`) lints, tests and builds every push to `dev`
+and `main`, then deploys that same build:
+
+| Branch | Site | Cloudflare Worker |
+|---|---|---|
+| `main` | https://roaringsteel.com (`www.` redirects there) | `roaring-steel` |
+| `dev` | https://dev.roaringsteel.com (preview, not listed by search engines) | `roaring-steel-preview` |
+
+A failed lint, test or build means no deploy. Settings live in `wrangler.jsonc`;
+response headers (caching, security, the preview's `noindex`) in `public/_headers`.
+
+To try the built site locally the way Cloudflare serves it:
+
+```sh
+npm run build
+npx wrangler dev --env=""       # as roaringsteel.com, at localhost:8787
+npx wrangler dev --env preview  # as the preview site
+```
+
+### Rolling back
+
+Either revert the bad commit and push (the fix deploys like any other change):
+
+```sh
+git revert <commit> && git push
+```
+
+or, faster, put the previous deploy back on Cloudflare while a fix is made. This
+needs a Cloudflare login (`npx wrangler login`) the first time:
+
+```sh
+npx wrangler deployments list --env=""      # production; each deploy is labeled with its commit
+npx wrangler rollback --env=""              # back to the previous deploy
+npx wrangler rollback <version-id> --env="" # or to a chosen one
+```
+
+Use `--env preview` instead of `--env=""` for the preview site. A rollback lasts
+until the next push to that branch deploys again.
+
+### One-time setup
+
+These are done once, by the repository owner.
+
+1. **API token for GitHub Actions.** In the Cloudflare dashboard: My Profile →
+   API Tokens → Create Token → "Edit Cloudflare Workers" template, limited to
+   this account and the roaringsteel.com zone. Store it, and the account ID
+   (shown on the dashboard's Workers overview page), in GitHub:
+
+   ```sh
+   gh secret set CLOUDFLARE_API_TOKEN
+   gh secret set CLOUDFLARE_ACCOUNT_ID
+   ```
+
+   The first deploy attaches the domains in `wrangler.jsonc` and Cloudflare
+   creates their DNS records and certificates.
+2. **www redirect.** Dashboard → roaringsteel.com → Rules → Redirect Rules →
+   create a rule from the "Redirect from WWW to root" template (301, keep the
+   query string). The redirect runs before the site, so `www` never reaches it.
+3. **CI as a required check.** In `main`'s ruleset, require the `verify`
+   status check to pass before merging.
+
 ## Credits
 
 The game's About dialog lists every credit; the list lives in `src/config/credits.js`.
@@ -80,6 +144,8 @@ top-level tools/configs
 - .env file
 - package.json
 - vite.config.js
+- wrangler.jsonc: Cloudflare deploy settings (see Deploying)
+- public/_headers: response headers for the deployed site
 - .eslintrc.cjs
 - .prettierrc.json
 - jsconfig.json

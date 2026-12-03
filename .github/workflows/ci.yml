@@ -12,6 +12,14 @@ on:
   push:
     branches: [main, dev]
 
+# One run per branch at a time (PRs each get their own group). A newer push
+# waits for the running one rather than interrupting it, and while it waits
+# GitHub drops any older run still queued, so deploys always land in push
+# order and an older build can never overwrite a newer one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -55,11 +63,6 @@ jobs:
     environment:
       name: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
       url: ${{ github.ref_name == 'main' && 'https://roaringsteel.com' || 'https://dev.roaringsteel.com' }}
-    # One deploy per branch at a time, in push order: a newer push waits for
-    # the older deploy instead of racing it.
-    concurrency:
-      group: deploy-${{ github.ref_name }}
-      cancel-in-progress: false
     steps:
       # The checkout brings wrangler.jsonc; npm ci brings the Wrangler
       # version pinned in package-lock.json.

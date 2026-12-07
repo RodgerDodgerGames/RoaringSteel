@@ -7,7 +7,7 @@ export const nlcdCostMap = {
   // water track has to bridge comes from Natural Earth instead (see
   // composables/map/water.js), so the NLCD's ponds, wide streams and marsh
   // pools are just wet ground to build over.
-  11: 450, // Open Water - set to the same as ordinary ground
+  11: 1000, // Open Water - set to the same as ordinary ground
   12: 9990, // Perennial Ice/Snow
   // Developed Areas
   21: 700, // Developed, Open Space

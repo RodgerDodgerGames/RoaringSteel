@@ -2,8 +2,10 @@
   MapCreditsLink.vue
 
   A small "Credits" link in a map's bottom-right corner, where map credits
-  usually sit, that opens the About dialog. The maps carry no credit line of
-  their own (Leaflet's is turned off); every credit is listed in About.
+  usually sit, that opens the About dialog, where every credit is listed.
+  The game map also shows Mapbox's logo and credit line beside this link, as
+  Mapbox's terms require (see composables/map/basemap.js); the setup map
+  has no tiles and so no credit line.
 
   The parent places this over its map: it must sit inside an element with
   `position: relative` that also holds the map.

@@ -4,7 +4,7 @@
  * Everything the game is built on that someone else made: the maps, the
  * terrain and census data, the art and type, and the main libraries. The
  * About dialog lists all of it. Several of these licenses ask for a credit
- * (Esri's map tiles, the icons, the terrain data, the Census Bureau's API);
+ * (the map tiles, the icons, the terrain data, the Census Bureau's API);
  * the rest are credited because they deserve it.
  *
  * Kept here, not in the dialog, so adding a source means adding a line of
@@ -36,17 +36,19 @@ export const CREDIT_GROUPS = [
     title: 'Maps',
     credits: [
       {
-        name: 'Esri World Imagery',
-        url: 'https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9',
-        note: 'Satellite imagery. Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community.'
+        name: 'Mapbox',
+        url: 'https://www.mapbox.com/about/maps',
+        note: 'The map background: its satellite imagery and hillshade, drawn from a Mapbox map style.'
       },
       {
-        name: 'Esri World Hillshade',
-        url: 'https://www.arcgis.com/home/item.html?id=1b243539f4514b6ba35e7d995890db1d',
-        note:
-          'Hillshade. Sources: Esri, Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, N Robinson, ' +
-          'NCEAS, NLS, OS, NMA, Geodatastyrelsen, Rijkswaterstaat, GSA, Geoland, FEMA, ' +
-          'Intermap, and the GIS user community.'
+        name: 'OpenStreetMap',
+        url: 'https://www.openstreetmap.org/copyright',
+        note: 'Map data under the Mapbox background. © OpenStreetMap contributors.'
+      },
+      {
+        name: 'Maxar',
+        url: 'https://www.maxar.com/',
+        note: 'Satellite imagery in the Mapbox background.'
       }
     ]
   },

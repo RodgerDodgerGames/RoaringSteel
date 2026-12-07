@@ -23,7 +23,7 @@
  */
 
 import { bbox } from '@turf/turf'
-import { mapViewConfig } from '@/config/map'
+import { basemapConfig, mapViewConfig } from '@/config/map'
 import { metersPerPixel } from '@/composables/setup/useElevationTiles'
 
 /** The view that shows the whole region, fixed in place */
@@ -69,7 +69,7 @@ export function panLimits(bounds, margin = mapViewConfig.panMargin) {
 }
 
 /** The basemap's closest zoom */
-const MAX_MAP_ZOOM = 18
+const MAX_MAP_ZOOM = basemapConfig.maxZoom
 
 /**
  * The Build view's range of zoom levels, for a grid of cells this wide.

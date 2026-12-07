@@ -6,7 +6,8 @@
   the About button on the New Game steps (AboutButton), from the Game menu
   during play, and from the Credits link on each map.
 
-  The maps carry no credit line of their own: their credits are here.
+  The game map shows Mapbox's credit line itself, as Mapbox's terms require
+  (see composables/map/basemap.js); every other credit is only here.
 
   @emits close - Emitted when the player clicks Close, the X, or the background
 -->

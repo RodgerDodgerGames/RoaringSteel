@@ -2,8 +2,8 @@
   MainMap.vue
 
   The primary game map component built on Leaflet. Displays:
-  - Esri satellite imagery, with Esri's hillshade blended into it so the
-    lie of the land stands out (see hillshadeConfig in config/map.js)
+  - Aerial imagery, with a hillshade over it so the lie of the land stands
+    out: a Mapbox map style (basemap.js)
   - Everything outside the region being played grayed out (regionMask.js)
   - The rivers, lakes and sea track has to bridge, with their names (waterLayer.js)
   - Town markers with size-based icons
@@ -14,8 +14,9 @@
     on the track it can stop at (trackStopMarkers.js)
   - In the Build view, a label on the map's edge for each marked demand
     town off the screen, pointing the way it lies (useOffMapMarks.js)
-  - A Credits link in the corner, opening the About dialog, in place of
-    Leaflet's credit line (every credit is listed there)
+  - A Credits link in the corner, opening the About dialog, where every
+    credit is listed. Beside it, Mapbox's logo and credit line, which
+    Mapbox's terms ask for on the map itself (basemap.js).
 
   Integrates with:
   - mapStore: Stores map instance and view state
@@ -47,7 +48,7 @@ import { useTrainMarkers } from '@/composables/map/trainMarkers'
 import { useTrackStopMarkers } from '@/composables/map/trackStopMarkers'
 import { useOffMapMarks } from '@/composables/map/useOffMapMarks'
 import MapCreditsLink from '@/components/map/MapCreditsLink.vue'
-import { hillshadeConfig } from '@/config/map'
+import { addBasemap } from '@/composables/map/basemap'
 
 const townsStore = useTownsStore()
 const mapStore = useMapStore()
@@ -65,34 +66,18 @@ const trackStopMarkers = useTrackStopMarkers()
 const offMapMarks = useOffMapMarks()
 
 onMounted(() => {
-  // No starting view: useMapView gives the map its view below. No credit
-  // line either: the tiles, the icons and the rest are credited in About,
-  // which the Credits link in the corner opens.
+  // No starting view: useMapView gives the map its view below. Leaflet's
+  // own credit line is left off: basemap.js adds one for Mapbox, and the
+  // icons and the rest are credited in About, which the Credits link in the
+  // corner opens.
   map.value = L.map(mapContainer.value, { attributionControl: false })
 
   // add map to store
   mapStore.setMap(map.value)
 
-  L.tileLayer(
-    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    {
-      minZoom: 0,
-      maxZoom: 18
-    }
-  ).addTo(map.value)
-
-  // The hillshade, over the imagery and under everything else (the gray
-  // outside the region, the water, the track). The class is what the style
-  // below blends it in by; zIndex 2 keeps it above the imagery's 1 however
-  // the two tile layers end up ordered.
-  L.tileLayer(hillshadeConfig.url, {
-    className: 'hillshade-layer',
-    opacity: hillshadeConfig.opacity,
-    maxNativeZoom: hillshadeConfig.maxNativeZoom,
-    zIndex: 2,
-    minZoom: 0,
-    maxZoom: 18
-  }).addTo(map.value)
+  // The imagery and hillshade, under everything else (the gray outside the
+  // region, the water, the track)
+  addBasemap(map.value)
 
   // Into the Plan view (or whichever the store holds) before the towns go on
   mapView.attach(map.value)
@@ -159,13 +144,46 @@ useResizeObserver(mapContainer, () => {
 }
 
 /*
- * The hillshade's tiles are opaque gray, so laid plainly over the imagery
- * they would hide it. Multiplied into it instead, their white leaves the
- * imagery as it is and their gray darkens it into shadow. Leaflet makes the
- * layer's element, outside this component's markup, hence :deep. It blends
- * with the imagery beneath it in Leaflet's tile pane, and nothing above.
+ * Mapbox's credit line (see basemap.js) sits in the bottom-right corner like
+ * the Credits link, with a margin keeping it clear of the link rather than
+ * under it. On a narrow map it stays on one line, cut short with "…" before
+ * it reaches the Legend button, and opens up in full while the pointer is
+ * on it. Touch screens have no pointer to rest on it, so there the line
+ * wraps instead, and Mapbox's credits always show in full. Leaflet's bottom-right corner box is only as wide as what's in it,
+ * so it is stretched to start 200px in from the left, clear of the Legend,
+ * giving the line a width to be cut to. The box lets clicks through
+ * (Leaflet's own rule), so stretching it blocks nothing.
  */
-.game-map :deep(.hillshade-layer) {
-  mix-blend-mode: multiply;
+.game-map :deep(.leaflet-bottom.leaflet-right) {
+  left: 200px;
+}
+
+.game-map :deep(.leaflet-control-attribution) {
+  margin-right: 56px;
+  max-width: calc(100% - 56px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-map :deep(.leaflet-control-attribution:hover) {
+  white-space: normal;
+}
+
+@media (hover: none) {
+  .game-map :deep(.leaflet-control-attribution) {
+    white-space: normal;
+  }
+}
+
+/*
+ * Mapbox's logo, above the credit line, at the size Mapbox's own maps show
+ * it. Mapbox's terms forbid restyling the logo itself; this only sizes the
+ * image.
+ */
+.game-map :deep(.mapbox-logo img) {
+  display: block;
+  width: 80px;
+  height: 20px;
 }
 </style>

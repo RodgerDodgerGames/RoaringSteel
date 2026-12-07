@@ -27,7 +27,7 @@ import L from 'leaflet'
 import { useMapStore } from '@/stores/map'
 import { useGameStore } from '@/stores/game'
 import { useGridStore } from '@/stores/grid'
-import { mapViewConfig } from '@/config/map'
+import { basemapConfig, mapViewConfig } from '@/config/map'
 import {
   BUILD_VIEW,
   PLAN_VIEW,
@@ -122,7 +122,7 @@ export function useMapView() {
     // to fit (further out for Texas, closer in for Rhode Island)
     map.setMaxBounds(null)
     map.setMinZoom(0)
-    map.setMaxZoom(18)
+    map.setMaxZoom(basemapConfig.maxZoom)
     map.options.zoomSnap = 0
     fitRegion()
   }

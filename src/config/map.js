@@ -28,28 +28,53 @@ export const mapViewConfig = {
 }
 
 /**
- * The hillshade laid over the satellite imagery on the game map (see
- * MainMap.vue), so mountains, ridges and valleys stand out. It is Esri's
- * World Hillshade: gray tiles, white where ground faces the light and darker
- * where it slopes away. They are blended into the imagery by multiplying
- * ("multiply" blending): white leaves the imagery as it is, gray darkens it,
- * so the imagery keeps its colors and the slopes get shadows.
+ * The map's background (see composables/map/basemap.js): one Mapbox map
+ * style, made in Mapbox Studio, of satellite imagery with a hillshade laid
+ * over it so mountains, ridges and valleys stand out. Mapbox's place names,
+ * roads and borders are switched off in the style: the game draws its own
+ * towns, water and region edge, and modern highways would only clutter a
+ * railroad map.
+ *
+ * Mapbox draws the style into image tiles (its Static Tiles API), which
+ * Leaflet shows like any other tile layer. To change how the map looks,
+ * edit the style in Mapbox Studio and publish it: the game picks up the
+ * published style with no change here.
  */
-export const hillshadeConfig = {
-  /** Where the tiles are, in Leaflet's {z}/{y}/{x} form */
-  url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
+export const basemapConfig = {
   /**
-   * How strong the shading is, from 0 (none) to 1 (the full hillshade).
-   * Multiplying dims flat ground a little as well as shading slopes, so the
-   * higher this is, the darker the whole map.
+   * The closest zoom the style is drawn to, and so the closest the map
+   * zooms to in either view (see mapViews.js and useMapView.js)
    */
-  opacity: 0.6,
+  maxZoom: 18,
+
   /**
-   * The closest zoom Esri draws real hillshade at. Past it the server sends
-   * a "map data not yet available" tile rather than an error, so Leaflet is
-   * told to stretch this zoom's tiles instead of asking for closer ones.
+   * The style's tiles, in Leaflet's URL form. The tiles are 512px, twice
+   * the usual 256px, so each covers the area of four ordinary tiles: the
+   * layer asks for them one zoom out (zoomOffset -1 in basemap.js), which
+   * takes a quarter as many requests for the same screen. Mapbox bills by
+   * the request, so that matters. {r} becomes "@2x" on high-density screens,
+   * for sharper tiles at the same count.
    */
-  maxNativeZoom: 16
+  tilesUrl:
+    'https://api.mapbox.com/styles/v1/rumski20/cmxdnlv8m001501s88bwz1bao/tiles/512/{z}/{x}/{y}{r}?access_token={accessToken}',
+
+  /**
+   * Mapbox's public access token. It ships in the page by design; what
+   * keeps others from spending it is the list of sites it is restricted to,
+   * set on the token in the Mapbox account.
+   */
+  accessToken: import.meta.env.VITE_MAPBOX_TOKEN,
+
+  /**
+   * The credit line Mapbox's terms ask for on the map, with its logo (see
+   * basemap.js): Mapbox and OpenStreetMap, a link for reporting mistakes in
+   * the map, and Maxar, whose imagery the satellite styles use.
+   */
+  attribution:
+    '<a href="https://www.mapbox.com/about/maps" target="_blank" rel="noopener">© Mapbox</a> ' +
+    '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> ' +
+    '<a href="https://www.maxar.com/" target="_blank" rel="noopener">© Maxar</a> ' +
+    '<a href="https://apps.mapbox.com/feedback/" target="_blank" rel="noopener"><strong>Improve this map</strong></a>'
 }
 
 /**

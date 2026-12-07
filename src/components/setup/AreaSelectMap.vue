@@ -15,8 +15,8 @@
   either board's side picks that board. When the cursor leaves, the chosen
   board goes back on top, so it is never shown partly covered.
 
-  The basemap is the same terrain background the game is played on, without
-  place names, so the boards' outlines are the clearest thing on it.
+  It has no tile background: the boards' outlines and the state lines on
+  Leaflet's plain backdrop are the clearest thing to choose from.
 
   Its credits are in the About dialog, which the Credits link in the corner
   opens, in place of Leaflet's credit line.
@@ -98,11 +98,6 @@ let stateLinesLayer = null
 onMounted(() => {
   map = L.map(mapContainer.value, { attributionControl: false, zoomSnap: ZOOM_SNAP })
   map.fitBounds(STARTING_VIEW, { padding: FIT_PADDING })
-  // L.tileLayer('https://tiles.stadiamaps.com/tiles/stamen_terrain_background/{z}/{x}/{y}{r}.{ext}', {
-  //   minZoom: 0,
-  //   maxZoom: 18,
-  //   ext: 'png'
-  // }).addTo(map)
   // The state lines go in a pane of their own, above the boards, so they
   // show over a chosen board's fill
   map.createPane('stateLines').style.zIndex = 450

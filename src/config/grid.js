@@ -19,7 +19,7 @@ export const gridConfig = {
    * computer player's route search takes (about half a second each on a
    * desktop, three to five times that on a phone).
    */
-  cellBudget: 110000,
+  cellBudget: 150000,
 
   /**
    * The smallest a cell may be, in meters, however small the region. The
@@ -59,7 +59,7 @@ export const gridApiConfig = {
    * pixels to a cell; elevation tiles come at the coarsest zoom with at
    * least this many.
    */
-  pixelsPerCell: 16,
+  pixelsPerCell: 24,
 
   /** Width and height of each land cover image, in pixels */
   landCoverImageSize: 1024,

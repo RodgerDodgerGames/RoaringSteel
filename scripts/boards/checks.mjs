@@ -10,6 +10,8 @@
  * - any request made while building it failed (see `isFailure` in
  *   network.mjs), even one the game would have played on without (a
  *   missing industry, a patch of terrain);
+ * - its grid lost cells to downloads that failed (a game plays on with a
+ *   few such holes, but they would be in every game on the board);
  * - it has no cells, or no towns, or one of its states has no town sites;
  * - one of its grid's cells on the board has no height, no land cover or no
  *   roughness, or the file holds a number that isn't a number (NaN or
@@ -43,6 +45,20 @@ export function requestProblems(outcomes) {
   return [...outcomes]
     .filter(([, outcome]) => isFailure(outcome))
     .map(([url, outcome]) => `Request failed (${outcome}): ${url}`)
+}
+
+/**
+ * The cells the grid lost to downloads that failed: a tile or picture that
+ * didn't come, came as something else (an error page), or wouldn't decode.
+ * Those cells are left off the board, as the sea is, so the grid alone
+ * can't show them (see `lostCells` in stores/grid.js).
+ * @param {{elevation: number, landCover: number}} lost - Cells lost, per source
+ * @returns {Array<string>} One line per source that lost cells
+ */
+export function lostCellProblems(lost) {
+  return Object.entries(lost)
+    .filter(([, count]) => count > 0)
+    .map(([source, count]) => `${count} cells lost their ${source} to failed downloads`)
 }
 
 /**

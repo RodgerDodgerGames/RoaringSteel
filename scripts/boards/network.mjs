@@ -49,10 +49,11 @@ export const USER_AGENT =
  * static bucket built for heavy use, the least. A host not listed gets
  * `DEFAULT_HOST_GAP_MS`.
  *
- * The gaps are kept well inside the game's own time limits for a request
- * (15 to 30 seconds), as the wait for a turn counts against them: at most
- * four land cover pictures are asked for at once, so the last waits about 3
- * seconds to start.
+ * The wait for a turn counts against the game's own time limit for the
+ * request (15 to 30 seconds), so no request waits longer than
+ * `MAX_TURN_WAIT_MS` for its turn (see `createPacer`). The setup mostly asks
+ * a few at a time (at most four land cover pictures at once, so the last
+ * waits about 3 seconds), but now and then it asks for dozens at once.
  */
 export const HOST_GAPS_MS = {
   'api.census.gov': 500,
@@ -63,6 +64,12 @@ export const HOST_GAPS_MS = {
 
 /** The gap for a host not in `HOST_GAPS_MS` */
 export const DEFAULT_HOST_GAP_MS = 500
+
+/**
+ * The longest a request waits for its turn, in ms: well under the game's
+ * shortest time limit for a request, the Census Bureau's 15 seconds.
+ */
+export const MAX_TURN_WAIT_MS = 10000
 
 /**
  * The query parameters that carry a key, left out of the address a copy is
@@ -116,7 +123,11 @@ export function isFailure(outcome) {
 
 /**
  * Hands out turns to start a request, per host, at least the host's gap
- * apart.
+ * apart, but never more than `MAX_TURN_WAIT_MS` away. When the setup asks a
+ * host for so many at once that the queue would run past that, the rest
+ * start at the limit together, as a browser would send them: better a
+ * burst than a request timed out before it was ever sent, which would
+ * fail its board.
  * @param {function(string): number} gapFor - The gap for a host, in ms
  * @param {function(): number} [now] - The time, in ms (for tests)
  * @returns {function(string): number} Takes a turn for a host, and returns
@@ -127,10 +138,32 @@ export function createPacer(gapFor, now = Date.now) {
   const nextTurn = new Map()
   return (host) => {
     const time = now()
-    const turn = Math.max(time, nextTurn.get(host) ?? 0)
-    nextTurn.set(host, turn + gapFor(host))
+    const next = nextTurn.get(host) ?? 0
+    const turn = Math.min(Math.max(time, next), time + MAX_TURN_WAIT_MS)
+    nextTurn.set(host, Math.max(next, turn + gapFor(host)))
     return turn - time
   }
+}
+
+/**
+ * How a request ended, from its answer: its status, unless the answer is a
+ * failure wrapped in a success. TIGERweb (an ArcGIS server) answers a query
+ * it couldn't run with a 200 whose JSON says `{"error": {"code": 500}}`;
+ * the game reads that and tries again, so the builder must count it as the
+ * failure it is, and keep no copy of it for the next try to get.
+ * @param {number} status - The HTTP status
+ * @param {Buffer|null} body - The answer's body
+ * @returns {number|string} The status, or what went wrong
+ */
+export function outcomeOf(status, body) {
+  if (!body || body[0] !== 0x7b) return status // not a JSON object ("{")
+  let code
+  try {
+    code = JSON.parse(body.toString('utf8'))?.error?.code
+  } catch {
+    return status
+  }
+  return Number.isInteger(code) && isFailure(code) ? `Error ${code} in a ${status} answer` : status
 }
 
 /**
@@ -145,7 +178,9 @@ export function createPacer(gapFor, now = Date.now) {
  * @returns {{fetch: Function, takeOutcomes: function(): Map<string, number|string>}}
  *   `fetch`, to put in place of the real one; `takeOutcomes`, how each
  *   address asked for since the last call ended (its last try's outcome, by
- *   `copyKey`), which it then forgets
+ *   `copyKey`), which it then forgets. A request started before that call
+ *   and ending after it (one a board that failed early left behind) is
+ *   counted against neither, so it can't fail the next board.
  */
 export function createNetwork({
   publicDir,
@@ -159,6 +194,8 @@ export function createNetwork({
   const fetchedThisRun = new Set()
   /** How each address asked for ended, since the last `takeOutcomes` */
   let outcomes = new Map()
+  /** How many times `takeOutcomes` has been called: which board is building */
+  let generation = 0
 
   /** Where an address's copy is kept: its body, and what it was */
   function copyPaths(key) {
@@ -201,7 +238,11 @@ export function createNetwork({
     }
   }
 
-  /** Fetches an address from its server, pacing it, and keeps a copy */
+  /**
+   * Fetches an address from its server, pacing it, and keeps a copy unless
+   * it failed.
+   * @returns {Promise<{response: Response, outcome: number|string}>}
+   */
   async function fetchAfresh(url, key, init) {
     const wait = pace(new URL(url).host)
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
@@ -213,15 +254,19 @@ export function createNetwork({
       ? null
       : Buffer.from(await response.arrayBuffer())
     const headers = { 'content-type': response.headers.get('content-type') ?? '' }
-    if (!isFailure(response.status)) {
+    const outcome = outcomeOf(response.status, body)
+    if (!isFailure(outcome)) {
       await writeCopy(key, response.status, headers, body ?? Buffer.alloc(0))
       fetchedThisRun.add(key)
     }
-    return new Response(body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers
-    })
+    return {
+      response: new Response(body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers
+      }),
+      outcome
+    }
   }
 
   async function networkFetch(input, init) {
@@ -229,15 +274,24 @@ export function createNetwork({
     if (url.startsWith('/')) return publicFile(url)
 
     const key = copyKey(url)
+    const started = generation
+    /** Notes how the request ended, if its board is still the one building */
+    const note = (outcome) => {
+      if (started === generation) outcomes.set(key, outcome)
+    }
     try {
       const useCopy = mode !== 'live' || fetchedThisRun.has(key)
       const copy = useCopy ? await readCopy(key) : null
-      if (!copy && mode === 'offline') throw new Error(`No saved copy of ${key}`)
-      const response = copy ?? (await fetchAfresh(url, key, init))
-      outcomes.set(key, response.status)
+      if (copy) {
+        note(copy.status)
+        return copy
+      }
+      if (mode === 'offline') throw new Error(`No saved copy of ${key}`)
+      const { response, outcome } = await fetchAfresh(url, key, init)
+      note(outcome)
       return response
     } catch (e) {
-      outcomes.set(key, e.message || String(e))
+      note(e.message || String(e))
       throw e
     }
   }
@@ -245,6 +299,7 @@ export function createNetwork({
   function takeOutcomes() {
     const taken = outcomes
     outcomes = new Map()
+    generation++
     return taken
   }
 

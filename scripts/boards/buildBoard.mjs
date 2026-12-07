@@ -74,9 +74,10 @@ function boardStats({ towns, grid, caches, states, bounds, cellSize }) {
 /**
  * Builds a board.
  * @param {Object} board - The board's outline (see boards.js)
- * @returns {Promise<{file: Object, stats: Object}|{error: string}>} The
- *   board file's contents and the board's counts; or why it couldn't be
- *   built, as the game would tell a player
+ * @returns {Promise<{file: Object, stats: Object, lostCells: Object}|{error: string}>}
+ *   The board file's contents, the board's counts, and the cells its grid
+ *   lost to failed downloads (see `lostCells` in stores/grid.js); or why it
+ *   couldn't be built, as the game would tell a player
  */
 export async function buildBoard(board) {
   // A fresh database and fresh stores, so nothing carries over from the
@@ -104,10 +105,11 @@ export async function buildBoard(board) {
   const gridRecord = grids.find((record) => record.state === key)
   if (!gridRecord) return { error: 'The grid was built but not kept' }
 
+  // Nothing in the file says when it was built (the manifest does), so the
+  // same data always makes the same file, under the same name
   const file = {
     format: BOARD_FORMAT_VERSION,
     board: { key, name: board.properties.NAME, states },
-    builtAt: new Date().toISOString(),
     dataWindow: townsStore.dataWindow,
     caches,
     grid: gridRecord
@@ -120,5 +122,5 @@ export async function buildBoard(board) {
     bounds,
     cellSize
   })
-  return { file, stats }
+  return { file, stats, lostCells: { ...gridStore.lostCells } }
 }

@@ -12,11 +12,13 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  MAX_TURN_WAIT_MS,
   USER_AGENT,
   copyKey,
   createNetwork,
   createPacer,
-  isFailure
+  isFailure,
+  outcomeOf
 } from '../../../scripts/boards/network.mjs'
 
 describe('copyKey', () => {
@@ -64,6 +66,38 @@ describe('createPacer', () => {
     time = 5000
     expect(turn('slow.test')).toBe(0)
   })
+
+  it('never makes a request wait past the limit, however many are asked at once', () => {
+    const turn = createPacer(
+      () => 500,
+      () => 0
+    )
+    const waits = Array.from({ length: 40 }, () => turn('busy.test'))
+
+    expect(Math.max(...waits)).toBe(MAX_TURN_WAIT_MS)
+    // Those up to the limit are still spaced out
+    expect(waits.slice(0, 3)).toEqual([0, 500, 1000])
+  })
+})
+
+describe('outcomeOf', () => {
+  const json = (value) => Buffer.from(JSON.stringify(value))
+
+  it('takes the status of an ordinary answer', () => {
+    expect(outcomeOf(200, json({ features: [] }))).toBe(200)
+    expect(outcomeOf(404, Buffer.from('not found'))).toBe(404)
+    expect(outcomeOf(204, null)).toBe(204)
+  })
+
+  it('finds a server error wrapped in a success, as TIGERweb sends them', () => {
+    expect(outcomeOf(200, json({ error: { code: 500, message: 'Unable to complete' } }))).toBe(
+      'Error 500 in a 200 answer'
+    )
+  })
+
+  it("takes a wrapped error that's the server's considered answer as it is", () => {
+    expect(outcomeOf(200, json({ error: { code: 400, message: 'Invalid query' } }))).toBe(200)
+  })
 })
 
 describe('createNetwork', () => {
@@ -83,7 +117,8 @@ describe('createNetwork', () => {
     answers = {
       'https://data.test/ok': { status: 200, body: 'fresh' },
       'https://data.test/missing': { status: 404, body: 'no such year' },
-      'https://data.test/broken': { status: 500, body: 'oops' }
+      'https://data.test/broken': { status: 500, body: 'oops' },
+      'https://data.test/wrapped': { status: 200, body: '{"error":{"code":503}}' }
     }
     realFetch = vi.fn(async (url) => {
       const { status, body } = answers[copyKey(url)]
@@ -138,6 +173,30 @@ describe('createNetwork', () => {
     const offline = network('offline')
     await expect(offline.fetch('https://data.test/broken')).rejects.toThrow(/No saved copy/)
     expect(offline.takeOutcomes().get('https://data.test/broken')).toMatch(/No saved copy/)
+  })
+
+  it('asks again after an error wrapped in a success, keeping no copy of it', async () => {
+    const { fetch, takeOutcomes } = network('live')
+    await fetch('https://data.test/wrapped')
+    answers['https://data.test/wrapped'].body = '{"features":[]}'
+
+    expect(await (await fetch('https://data.test/wrapped')).json()).toEqual({ features: [] })
+    expect(realFetch).toHaveBeenCalledTimes(2)
+    expect(takeOutcomes().get('https://data.test/wrapped')).toBe(200)
+  })
+
+  it("doesn't count a request left over from the last board against the next", async () => {
+    let answer
+    realFetch.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+    const { fetch, takeOutcomes } = network('live')
+
+    const leftOver = fetch('https://data.test/broken')
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    takeOutcomes() // the next board starts
+    answer(new Response('oops', { status: 500 }))
+    await leftOver
+
+    expect(takeOutcomes().size).toBe(0)
   })
 
   it('reuses earlier copies, fetching only what has none', async () => {

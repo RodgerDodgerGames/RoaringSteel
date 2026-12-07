@@ -562,6 +562,27 @@ describe('Grid Store', () => {
       expect(gridStore.error).toMatch(/land cover data was missing for 2 of 2/i)
     })
 
+    it('should count the cells a game plays on without, lost to failed downloads', async () => {
+      // One cell's elevation tile and another's land cover picture failed:
+      // few enough for a game to go on, but a prebuilt board must not
+      mockFetchElevations.mockResolvedValue(heights(100, 200, 300, null))
+      mockFetchLandCover.mockResolvedValue({ costs: [5, null, 5, 5], failed: 1 })
+
+      const result = await gridStore.generateGrid('27', BOUNDS_4_CELLS, 10000, YEAR)
+
+      expect(result).toBe(true)
+      expect(gridStore.lostCells).toEqual({ elevation: 1, landCover: 1 })
+    })
+
+    it('should count no cells lost when nothing failed', async () => {
+      mockFetchElevations.mockResolvedValue(heights(100, 200, 300, 400))
+      mockFetchLandCover.mockResolvedValue({ costs: [5, null, null, null], failed: 0 })
+
+      await gridStore.generateGrid('27', BOUNDS_4_CELLS, 10000, YEAR)
+
+      expect(gridStore.lostCells).toEqual({ elevation: 0, landCover: 0 })
+    })
+
     it('should not count cells beyond the border as a land cover failure', async () => {
       // Texas' box reaches into Mexico, where the NLCD has no data. Those
       // cells drop out, but nothing failed, so setup goes ahead.

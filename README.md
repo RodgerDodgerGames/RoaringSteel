@@ -94,13 +94,15 @@ npm run build-boards                                     # every board (a few ho
 npm run build-boards -- --only Iowa --only "New England" # just these
 npm run build-boards -- --reuse                          # reuse saved downloads where there are some
 npm run build-boards -- --offline                        # saved downloads only, no requests
+npm run build-boards -- --offline --accept-changes       # after changing how boards are built
 ```
 
 It writes to `board-build/` (not committed): a gzipped file per board in
 `boards/`, `manifest.json` listing each board's current file, `report.json`
 on the last run, and a copy of every download in `copies/`. A board that fails
 its checks (a failed request, missing terrain, too big a change since its last
-build) keeps its previous file. See `scripts/build-boards.mjs`.
+build) keeps its previous file; `--accept-changes` skips the comparison with the
+last build, for the run after a deliberate change. See `scripts/build-boards.mjs`.
 
 ## Credits
 

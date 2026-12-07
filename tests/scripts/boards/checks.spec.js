@@ -10,6 +10,7 @@ import {
   badNumbers,
   changeProblems,
   gridProblems,
+  lostCellProblems,
   requestProblems,
   townProblems
 } from '../../../scripts/boards/checks.mjs'
@@ -47,6 +48,15 @@ describe('requestProblems', () => {
     expect(requestProblems(outcomes)).toEqual([
       'Request failed (503): https://a.test/down',
       'Request failed (Request timed out after 30000ms): https://a.test/hung'
+    ])
+  })
+})
+
+describe('lostCellProblems', () => {
+  it('passes a grid that lost nothing, and names each source that lost cells', () => {
+    expect(lostCellProblems({ elevation: 0, landCover: 0 })).toEqual([])
+    expect(lostCellProblems({ elevation: 0, landCover: 120 })).toEqual([
+      '120 cells lost their landCover to failed downloads'
     ])
   })
 })

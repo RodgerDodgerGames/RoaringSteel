@@ -10,6 +10,7 @@
  *   npm run build-boards -- --only Iowa --only "New England"
  *   npm run build-boards -- --reuse               # use saved downloads where there are some
  *   npm run build-boards -- --offline             # saved downloads only, no requests
+ *   npm run build-boards -- --offline --accept-changes  # after changing how boards are built
  *
  * Options:
  * - `--only <name or key>`: build just this board (by name, or by key such
@@ -21,6 +22,10 @@
  *   (for rebuilding every board after a change to how boards are built)
  * - `--pause <seconds>`: the pause between boards (default 20), on top of
  *   the gaps between requests (see scripts/boards/network.mjs)
+ * - `--accept-changes`: don't compare each board with its previous build.
+ *   For the run after a deliberate change to how boards are built (towns
+ *   spaced further apart, say), which moves the counts on purpose and would
+ *   otherwise fail every board (see scripts/boards/checks.mjs).
  * - `--out <folder>`: where to write (default board-build/)
  *
  * How it runs the game's code: it starts Vite, without a web server, and
@@ -50,9 +55,16 @@ const { values } = parseArgs({
     reuse: { type: 'boolean', default: false },
     offline: { type: 'boolean', default: false },
     pause: { type: 'string', default: '20' },
+    'accept-changes': { type: 'boolean', default: false },
     out: { type: 'string', default: 'board-build' }
   }
 })
+
+const pauseSeconds = Number(values.pause)
+if (!(pauseSeconds >= 0)) {
+  console.error(`--pause takes a number of seconds, not "${values.pause}"`)
+  process.exit(2)
+}
 
 const outDir = resolve(root, values.out)
 const publicDir = join(root, 'public')
@@ -93,7 +105,8 @@ try {
     outDir,
     publicDir,
     only: values.only,
-    pauseMs: Number(values.pause) * 1000,
+    pauseMs: pauseSeconds * 1000,
+    acceptChanges: values['accept-changes'],
     takeOutcomes: network.takeOutcomes
   })
 } finally {

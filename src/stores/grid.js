@@ -108,6 +108,16 @@ export const useGridStore = defineStore('gridStore', () => {
   const error = ref(null)
 
   /**
+   * How many cells the last grid built lost to downloads that failed, per
+   * source. A game plays on with a few such holes (see
+   * `gridApiConfig.maxElevationFailureRate`), but a prebuilt board must have
+   * none, and these say whether it has: a failed picture's cells are simply
+   * left off the board, which the board alone can't tell from the sea (see
+   * scripts/boards/buildBoard.mjs).
+   */
+  const lostCells = ref({ elevation: 0, landCover: 0 })
+
+  /**
    * What the grid in play was built from, or null while there is none:
    * `{ state, bounds, cellSize, landCoverYear }` — the state's FIPS code,
    * its bounding box, the cell size in meters and the year of land cover
@@ -357,6 +367,7 @@ export const useGridStore = defineStore('gridStore', () => {
     // included, so every unknown cell is a failed download. A zero is a real
     // reading.
     const failedElevations = elevations.elevation.filter(Number.isNaN).length
+    lostCells.value = { elevation: failedElevations, landCover: 0 }
     if (failedElevations === cellCount) {
       return fail('No elevation data came back for this region. Check your connection and retry.')
     }
@@ -386,6 +397,7 @@ export const useGridStore = defineStore('gridStore', () => {
     // Judged on the cells whose pictures failed, not on every cell without
     // land cover: a region reaching over the border or out to sea has cells
     // the NLCD rightly has nothing for.
+    lostCells.value = { ...lostCells.value, landCover: landCover.failed }
     if (landCover.failed / cellCount > gridApiConfig.maxLandCoverFailureRate) {
       return fail(
         `Land cover data was missing for ${landCover.failed} of ${cellCount} cells. Check your connection and retry.`
@@ -462,6 +474,7 @@ export const useGridStore = defineStore('gridStore', () => {
     landCoverProgress.value = { completed: 0, total: 0 }
     currentPhase.value = ''
     error.value = null
+    lostCells.value = { elevation: 0, landCover: 0 }
     source.value = null
   }
 
@@ -540,6 +553,7 @@ export const useGridStore = defineStore('gridStore', () => {
     currentPhase,
     progressPercent,
     error,
+    lostCells,
     source,
     generateGrid,
     gridForSave,

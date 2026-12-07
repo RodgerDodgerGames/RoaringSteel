@@ -13,12 +13,17 @@
  *   contents, so a file's name changes whenever its contents do: a file,
  *   once published, never changes and can be kept by browsers forever.
  *   Older files are left in place, so a saved game can still find the board
- *   it was played on.
- * - `manifest.json`: every board's current file, with its counts and the
- *   years its data comes from. A board that fails its checks keeps its
- *   previous entry, and so its previous file (see checks.mjs).
+ *   it was played on. A board whose data hasn't changed gets the same file,
+ *   under the same name.
+ * - `manifest.json`: every board's current file, with its counts, when it
+ *   was built and the years its data comes from. A board that fails its
+ *   checks keeps its previous entry, and so its previous file (see
+ *   checks.mjs).
  * - `report.json`: what this run did to each board it built, and why any
  *   failed.
+ *
+ * Both are written again after every board, so a run stopped partway
+ * keeps the boards it finished.
  *
  * The run exits with code 1 if any board failed, so a scheduled job knows.
  *
@@ -40,6 +45,7 @@ import {
   badNumbers,
   changeProblems,
   gridProblems,
+  lostCellProblems,
   requestProblems,
   townProblems
 } from './checks.mjs'
@@ -100,17 +106,38 @@ export function boardFileName(name, contents) {
  * Everything wrong with a newly built board (see checks.mjs).
  * @param {Object} built - What `buildBoard` returned
  * @param {Map} outcomes - How each request made for it ended
- * @param {Object|null} previous - The board's previous manifest entry
+ * @param {Object|null} previous - The board's previous counts, or null to
+ *   skip comparing with them
  * @returns {Array<string>} What is wrong; empty if it passed
  */
-function boardProblems({ file, stats }, outcomes, previous) {
+function boardProblems({ file, stats, lostCells }, outcomes, previous) {
   return [
     ...requestProblems(outcomes),
+    ...lostCellProblems(lostCells),
     ...badNumbers(file).map((path) => `Not a number at ${path}`),
     ...gridProblems(file.grid.grid),
     ...townProblems(stats),
-    ...changeProblems(stats, previous?.stats ?? null)
+    ...changeProblems(stats, previous)
   ]
+}
+
+/**
+ * A board file, gzipped, once it has been read back and found to hold
+ * exactly what was written.
+ * @param {Object} file - The board file's contents
+ * @returns {{contents: Buffer}|{error: string}} The gzipped file, or what
+ *   went wrong reading it back
+ */
+function packBoardFile(file) {
+  const json = encodeBoardFile(file)
+  const contents = gzipSync(json, { level: 9 })
+  try {
+    const readBack = encodeBoardFile(decodeBoardFile(gunzipSync(contents).toString('utf8')))
+    if (readBack === json) return { contents }
+  } catch (e) {
+    return { error: `The board file can't be read back: ${e.message}` }
+  }
+  return { error: "The board file doesn't read back as it was written" }
 }
 
 /** Reads a JSON file, or returns `fallback` if there isn't one */
@@ -137,11 +164,21 @@ function pause(ms) {
  * @param {Array<string>} options.only - Names or keys of the boards to
  *   build; empty for all
  * @param {number} options.pauseMs - The pause between boards
+ * @param {boolean} options.acceptChanges - Skip comparing each board with
+ *   its previous build, for the run after a deliberate change to how boards
+ *   are built, which moves the counts on purpose
  * @param {function(): Map} options.takeOutcomes - From the network: how the
  *   requests since the last call ended (see network.mjs)
  * @returns {Promise<boolean>} True if every board built passed
  */
-export async function buildBoards({ outDir, publicDir, only, pauseMs, takeOutcomes }) {
+export async function buildBoards({
+  outDir,
+  publicDir,
+  only,
+  pauseMs,
+  acceptChanges,
+  takeOutcomes
+}) {
   const { features } = JSON.parse(await readFile(join(publicDir, 'data/us-states.geojson'), 'utf8'))
   const boards = pickBoards(everyBoard(features), only)
   const boardsDir = join(outDir, 'boards')
@@ -149,7 +186,16 @@ export async function buildBoards({ outDir, publicDir, only, pauseMs, takeOutcom
 
   const manifestPath = join(outDir, 'manifest.json')
   const manifest = await readJson(manifestPath, { boards: {} })
-  const report = { startedAt: new Date().toISOString(), boards: [] }
+  const report = { startedAt: new Date().toISOString(), acceptChanges, boards: [] }
+
+  /** Writes the manifest and the report as they stand */
+  async function save() {
+    manifest.format = BOARD_FORMAT_VERSION
+    manifest.updatedAt = new Date().toISOString()
+    await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
+    report.updatedAt = manifest.updatedAt
+    await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2))
+  }
 
   for (const [index, board] of boards.entries()) {
     if (index > 0) await pause(pauseMs)
@@ -169,30 +215,28 @@ export async function buildBoards({ outDir, publicDir, only, pauseMs, takeOutcom
     const seconds = Math.round((Date.now() - started) / 1000)
     const requests = outcomes.size
 
+    const previous = acceptChanges ? null : (manifest.boards[key]?.stats ?? null)
     const problems = built.error
       ? [built.error, ...requestProblems(outcomes)]
-      : boardProblems(built, outcomes, manifest.boards[key])
+      : boardProblems(built, outcomes, previous)
+    const packed = problems.length > 0 ? null : packBoardFile(built.file)
+    if (packed?.error) problems.push(packed.error)
     if (problems.length > 0) {
       console.log(`  failed after ${seconds}s:\n    ${problems.join('\n    ')}`)
       report.boards.push({ key, name, passed: false, seconds, requests, problems })
+      await save()
       continue
     }
 
-    // Written, then read back and checked, before it goes in the manifest
-    const contents = gzipSync(encodeBoardFile(built.file), { level: 9 })
+    const { contents } = packed
     const fileName = boardFileName(name, contents)
     await writeFile(join(boardsDir, fileName), contents)
-    const readBack = decodeBoardFile(gunzipSync(contents).toString('utf8'))
-    if (readBack.grid.grid.count !== built.stats.cells) {
-      throw new Error(`${fileName} doesn't read back as it was written`)
-    }
-
     manifest.boards[key] = {
       name,
       states: built.file.board.states,
       file: `boards/${fileName}`,
       bytes: contents.length,
-      builtAt: built.file.builtAt,
+      builtAt: new Date().toISOString(),
       dataWindow: built.file.dataWindow,
       landCoverYear: built.file.grid.landCoverYear,
       stats: built.stats
@@ -202,13 +246,11 @@ export async function buildBoards({ outDir, publicDir, only, pauseMs, takeOutcom
       `  ${built.stats.towns} towns, ${built.stats.cells} cells, ${kb} KB, ${requests} requests, ${seconds}s`
     )
     report.boards.push({ key, name, passed: true, seconds, requests, file: fileName })
+    await save()
   }
 
-  manifest.format = BOARD_FORMAT_VERSION
-  manifest.updatedAt = new Date().toISOString()
-  await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
-  report.finishedAt = new Date().toISOString()
-  await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2))
+  report.finished = true
+  await save()
 
   const failed = report.boards.filter(({ passed }) => !passed)
   console.log(

@@ -37,3 +37,7 @@ coverage
 
 # Wrangler (Cloudflare deploy tool) local state
 .wrangler
+
+# The board builder's output: board files, saved downloads, reports
+# (see scripts/build-boards.mjs)
+board-build

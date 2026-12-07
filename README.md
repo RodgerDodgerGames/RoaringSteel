@@ -83,6 +83,25 @@ These are done once, by the repository owner.
 3. **CI as a required check.** In `main`'s ruleset, require the `verify`
    status check to pass before merging.
 
+## Prebuilt boards
+
+Every board the Area Select screen offers can be built ahead of time from the
+government's data (towns, jobs, terrain), so players needn't wait on those
+servers. The board builder runs the game's own setup code under Node:
+
+```sh
+npm run build-boards                                     # every board (a few hours)
+npm run build-boards -- --only Iowa --only "New England" # just these
+npm run build-boards -- --reuse                          # reuse saved downloads where there are some
+npm run build-boards -- --offline                        # saved downloads only, no requests
+```
+
+It writes to `board-build/` (not committed): a gzipped file per board in
+`boards/`, `manifest.json` listing each board's current file, `report.json`
+on the last run, and a copy of every download in `copies/`. A board that fails
+its checks (a failed request, missing terrain, too big a change since its last
+build) keeps its previous file. See `scripts/build-boards.mjs`.
+
 ## Credits
 
 The game's About dialog lists every credit; the list lives in `src/config/credits.js`.
@@ -111,6 +130,7 @@ scripts (run by hand, never at game time; each file's header says when)
 - `node scripts/build-water-data.mjs`: rebuilds water.json
 - `node scripts/build-town-points.mjs`: rebuilds src/config/townPoints.json,
   where each town goes. Run it when the government redraws its metro areas.
+- `npm run build-boards`: builds the prebuilt boards (see Prebuilt boards)
 
 src/assets
 - icons/towns

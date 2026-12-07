@@ -1,0 +1,219 @@
+/**
+ * The Board Builder's Run (scripts/boards/main.mjs)
+ *
+ * Builds the boards one after another, checks each, and writes the ones
+ * that pass, with a manifest listing them all. Started by
+ * scripts/build-boards.mjs, which sets up the network and loads this
+ * through Vite so it can use the game's code.
+ *
+ * What it writes, in the output folder (`board-build/` unless told
+ * otherwise; never committed):
+ * - `boards/<name>-<hash>.json.gz`: one file per board (see
+ *   composables/setup/boardFile.js), gzipped. The hash is of the file's
+ *   contents, so a file's name changes whenever its contents do: a file,
+ *   once published, never changes and can be kept by browsers forever.
+ *   Older files are left in place, so a saved game can still find the board
+ *   it was played on.
+ * - `manifest.json`: every board's current file, with its counts and the
+ *   years its data comes from. A board that fails its checks keeps its
+ *   previous entry, and so its previous file (see checks.mjs).
+ * - `report.json`: what this run did to each board it built, and why any
+ *   failed.
+ *
+ * The run exits with code 1 if any board failed, so a scheduled job knows.
+ *
+ * @module scripts/boards/main
+ */
+
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { boardKey, boardGroupings, boardsFor, lower48Outlines } from '@/composables/setup/boards'
+import {
+  BOARD_FORMAT_VERSION,
+  decodeBoardFile,
+  encodeBoardFile
+} from '@/composables/setup/boardFile'
+import { buildBoard } from './buildBoard.mjs'
+import {
+  badNumbers,
+  changeProblems,
+  gridProblems,
+  requestProblems,
+  townProblems
+} from './checks.mjs'
+
+/**
+ * Every board the Area Select screen offers, each once: the same states
+ * make the same board under whichever grouping offers them (see `boardKey`),
+ * so a board offered twice is built once, under the first grouping's name.
+ * @param {Array<Object>} stateFeatures - Every state's outline, from
+ *   us-states.geojson
+ * @returns {Array<Object>} The boards, in the order the screen offers them
+ */
+export function everyBoard(stateFeatures) {
+  const outlines = lower48Outlines(stateFeatures)
+  const byKey = new Map()
+  boardGroupings().forEach(({ id }) =>
+    boardsFor(id, outlines).forEach((board) => {
+      const key = boardKey(board)
+      if (!byKey.has(key)) byKey.set(key, board)
+    })
+  )
+  return [...byKey.values()]
+}
+
+/**
+ * The boards asked for by name or key ("Iowa", "New England", "19",
+ * "states:09,23,25"), matched without regard to case.
+ * @param {Array<Object>} boards - Every board
+ * @param {Array<string>} wanted - Names or keys; empty for every board
+ * @returns {Array<Object>} The boards asked for, in their usual order
+ * @throws {Error} When something asked for names no board
+ */
+export function pickBoards(boards, wanted) {
+  if (wanted.length === 0) return boards
+  const matches = (board, name) =>
+    boardKey(board) === name || board.properties.NAME.toLowerCase() === name.toLowerCase()
+  const unknown = wanted.filter((name) => !boards.some((board) => matches(board, name)))
+  if (unknown.length > 0) throw new Error(`No board named: ${unknown.join(', ')}`)
+  return boards.filter((board) => wanted.some((name) => matches(board, name)))
+}
+
+/**
+ * A board's file name, from its name and contents: "new-england-1a2b3c4d5e6f".
+ * @param {string} name - The board's name
+ * @param {Buffer} contents - The file's contents, gzipped
+ * @returns {string} The file name, without its folder
+ */
+export function boardFileName(name, contents) {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+  const hash = createHash('sha256').update(contents).digest('hex').slice(0, 12)
+  return `${slug}-${hash}.json.gz`
+}
+
+/**
+ * Everything wrong with a newly built board (see checks.mjs).
+ * @param {Object} built - What `buildBoard` returned
+ * @param {Map} outcomes - How each request made for it ended
+ * @param {Object|null} previous - The board's previous manifest entry
+ * @returns {Array<string>} What is wrong; empty if it passed
+ */
+function boardProblems({ file, stats }, outcomes, previous) {
+  return [
+    ...requestProblems(outcomes),
+    ...badNumbers(file).map((path) => `Not a number at ${path}`),
+    ...gridProblems(file.grid.grid),
+    ...townProblems(stats),
+    ...changeProblems(stats, previous?.stats ?? null)
+  ]
+}
+
+/** Reads a JSON file, or returns `fallback` if there isn't one */
+async function readJson(path, fallback) {
+  try {
+    return JSON.parse(await readFile(path, 'utf8'))
+  } catch (e) {
+    if (e.code === 'ENOENT') return fallback
+    throw e
+  }
+}
+
+/** Waits a while */
+function pause(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Builds the boards, and writes those that pass with the manifest and the
+ * report (see the module's notes).
+ * @param {Object} options
+ * @param {string} options.outDir - Where to write
+ * @param {string} options.publicDir - The game's public/ folder
+ * @param {Array<string>} options.only - Names or keys of the boards to
+ *   build; empty for all
+ * @param {number} options.pauseMs - The pause between boards
+ * @param {function(): Map} options.takeOutcomes - From the network: how the
+ *   requests since the last call ended (see network.mjs)
+ * @returns {Promise<boolean>} True if every board built passed
+ */
+export async function buildBoards({ outDir, publicDir, only, pauseMs, takeOutcomes }) {
+  const { features } = JSON.parse(await readFile(join(publicDir, 'data/us-states.geojson'), 'utf8'))
+  const boards = pickBoards(everyBoard(features), only)
+  const boardsDir = join(outDir, 'boards')
+  await mkdir(boardsDir, { recursive: true })
+
+  const manifestPath = join(outDir, 'manifest.json')
+  const manifest = await readJson(manifestPath, { boards: {} })
+  const report = { startedAt: new Date().toISOString(), boards: [] }
+
+  for (const [index, board] of boards.entries()) {
+    if (index > 0) await pause(pauseMs)
+    const key = boardKey(board)
+    const name = board.properties.NAME
+    const started = Date.now()
+    console.log(`[${index + 1}/${boards.length}] ${name} (${key})…`)
+
+    takeOutcomes()
+    let built
+    try {
+      built = await buildBoard(board)
+    } catch (e) {
+      built = { error: `The build stopped: ${e.stack ?? e}` }
+    }
+    const outcomes = takeOutcomes()
+    const seconds = Math.round((Date.now() - started) / 1000)
+    const requests = outcomes.size
+
+    const problems = built.error
+      ? [built.error, ...requestProblems(outcomes)]
+      : boardProblems(built, outcomes, manifest.boards[key])
+    if (problems.length > 0) {
+      console.log(`  failed after ${seconds}s:\n    ${problems.join('\n    ')}`)
+      report.boards.push({ key, name, passed: false, seconds, requests, problems })
+      continue
+    }
+
+    // Written, then read back and checked, before it goes in the manifest
+    const contents = gzipSync(encodeBoardFile(built.file), { level: 9 })
+    const fileName = boardFileName(name, contents)
+    await writeFile(join(boardsDir, fileName), contents)
+    const readBack = decodeBoardFile(gunzipSync(contents).toString('utf8'))
+    if (readBack.grid.grid.count !== built.stats.cells) {
+      throw new Error(`${fileName} doesn't read back as it was written`)
+    }
+
+    manifest.boards[key] = {
+      name,
+      states: built.file.board.states,
+      file: `boards/${fileName}`,
+      bytes: contents.length,
+      builtAt: built.file.builtAt,
+      dataWindow: built.file.dataWindow,
+      landCoverYear: built.file.grid.landCoverYear,
+      stats: built.stats
+    }
+    const kb = Math.round(contents.length / 1024)
+    console.log(
+      `  ${built.stats.towns} towns, ${built.stats.cells} cells, ${kb} KB, ${requests} requests, ${seconds}s`
+    )
+    report.boards.push({ key, name, passed: true, seconds, requests, file: fileName })
+  }
+
+  manifest.format = BOARD_FORMAT_VERSION
+  manifest.updatedAt = new Date().toISOString()
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
+  report.finishedAt = new Date().toISOString()
+  await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2))
+
+  const failed = report.boards.filter(({ passed }) => !passed)
+  console.log(
+    `${report.boards.length - failed.length} of ${report.boards.length} boards built and passed.` +
+      (failed.length > 0 ? ` Failed: ${failed.map(({ name }) => name).join(', ')}` : '')
+  )
+  return failed.length === 0
+}

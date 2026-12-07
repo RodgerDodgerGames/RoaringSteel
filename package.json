@@ -14,6 +14,7 @@
     "test:run": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
+    "build-boards": "node scripts/build-boards.mjs",
     "build-bulma": "sass --load-path=node_modules src/assets/roaring-steel.scss src/assets/roaring-steel.css",
     "start": "npm run build-bulma -- --watch"
   },
@@ -46,6 +47,7 @@
     "fake-indexeddb": "^6.2.7",
     "globals": "^17.12.0",
     "happy-dom": "^20.13.2",
+    "pngjs": "^7.0.0",
     "prettier": "^3.9.6",
     "sass": "^1.103.1",
     "vite": "^8.2.2",

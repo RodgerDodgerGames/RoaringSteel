@@ -14,7 +14,11 @@
   message with a retry, so a failed setup explains itself instead of leaving a
   stalled bar on screen.
 
+  While a prebuilt board is looked up and downloaded (see the boards store)
+  it says so, with the bar sliding.
+
   @prop isActive - Controls modal visibility
+  @prop cancelLabel - What the button that gives up after a failure says
   @emits retry   - Player asked to run grid generation again
   @emits cancel  - Player gave up and wants to go back
 -->
@@ -25,11 +29,16 @@ import { storeToRefs } from 'pinia'
 import { useGridStore } from '@/stores/grid'
 import { useTownsStore } from '@/stores/towns'
 import { useDemandCardsStore } from '@/stores/demandCards'
+import { useBoardsStore } from '@/stores/boards'
 
 defineProps({
   isActive: {
     type: Boolean,
     default: false
+  },
+  cancelLabel: {
+    type: String,
+    default: 'Back'
   }
 })
 
@@ -44,11 +53,13 @@ const {
 } = storeToRefs(useTownsStore())
 // The demand deck is built last, once the grid is in place
 const { setupMessage: deckMessage, setupPercent: deckPercent } = storeToRefs(useDemandCardsStore())
+const { isDownloading } = storeToRefs(useBoardsStore())
 
 // Towns are set up first, so at most one of the two has failed
 const error = computed(() => townsError.value || gridStore.error)
 
 const phaseLabel = computed(() => {
+  if (isDownloading.value) return 'Downloading the board…'
   switch (currentPhase.value) {
     case 'initializing':
       return 'Initializing grid…'
@@ -72,7 +83,7 @@ const phaseLabel = computed(() => {
  * works out the downloads before there is anything to count them against.
  */
 const percent = computed(() => {
-  if (currentPhase.value === 'initializing') return null
+  if (isDownloading.value || currentPhase.value === 'initializing') return null
   if (currentPhase.value) return progressPercent.value
   return deckMessage.value ? deckPercent.value : townsPercent.value
 })
@@ -93,7 +104,7 @@ const isIndeterminate = computed(() => percent.value === null)
 
         <div class="buttons is-centered">
           <button class="button is-primary" @click="$emit('retry')">Try Again</button>
-          <button class="button is-light" @click="$emit('cancel')">Back</button>
+          <button class="button is-light" @click="$emit('cancel')">{{ cancelLabel }}</button>
         </div>
       </div>
 

@@ -25,7 +25,7 @@ import { useGridStore } from '@/stores/grid'
 import { useGameStore } from '@/stores/game'
 import { cellSizeFor } from '@/composables/boardScale'
 import { boardKey, boardStates } from '@/composables/setup/boards'
-import { BOARD_FORMAT_VERSION } from '@/composables/setup/boardFile'
+import { BOARD_BUILD_VERSION } from '@/composables/setup/boardFile'
 
 /** The game's database, as database.js names it */
 const DB_NAME = 'roaring-steel'
@@ -108,7 +108,7 @@ export async function buildBoard(board) {
   // Nothing in the file says when it was built (the manifest does), so the
   // same data always makes the same file, under the same name
   const file = {
-    format: BOARD_FORMAT_VERSION,
+    buildVersion: BOARD_BUILD_VERSION,
     board: { key, name: board.properties.NAME, states },
     dataWindow: townsStore.dataWindow,
     caches,

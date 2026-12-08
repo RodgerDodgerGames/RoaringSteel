@@ -12,6 +12,13 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 const mockFetchImagePixels = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/setup/imagePixels', () => ({ fetchImagePixels: mockFetchImagePixels }))
 
+// The tile and picture sums here are worked out for 16 pixels across a
+// cell, so the tests hold that whatever the game is tuned to
+vi.mock('@/config/grid', async (importOriginal) => {
+  const actual = await importOriginal()
+  return { ...actual, gridApiConfig: { ...actual.gridApiConfig, pixelsPerCell: 16 } }
+})
+
 import {
   decodeTerrarium,
   metersPerPixel,

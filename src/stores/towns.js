@@ -266,14 +266,23 @@ export const useTownsStore = defineStore('towns', () => {
    * again rather than keep the gap for the rest of the window. The cache
    * keeps the last complete build.
    *
+   * A prebuilt board (see the boards store) has put every state's sites and
+   * industry data into the cache just before, and asks for `fromCache`:
+   * each state is then played from its cache as it is, for the years it was
+   * built for, and nothing is asked of the Census Bureau, not even the data
+   * window. A state with nothing cached fails the setup as above.
+   *
    * @param {string|Array<string>} stateFipsCodes - The board's states' FIPS
    *   codes (see `boardStates`), or a single state's (e.g. "27" for Minnesota)
    * @param {Object|null} [region] - The board's outline (GeoJSON); towns
    *   whose main city is outside it are left off the board. With none, every
    *   town is kept.
+   * @param {Object} [options]
+   * @param {boolean} [options.fromCache] - Play every state from its cache
+   *   as it is, fetching nothing
    * @returns {Promise<void>}
    */
-  async function setupTowns(stateFipsCodes, region = null) {
+  async function setupTowns(stateFipsCodes, region = null, { fromCache = false } = {}) {
     const states = [].concat(stateFipsCodes)
     error.value = null
     debug.log('Setting up towns for states:', states)
@@ -285,7 +294,7 @@ export const useTownsStore = defineStore('towns', () => {
 
     const results = []
     for (const state of states) {
-      const result = await stateSites(state, isOneState, placed)
+      const result = await stateSites(state, isOneState, placed, fromCache)
       if (result.error) {
         fail(result.error)
         return
@@ -305,12 +314,14 @@ export const useTownsStore = defineStore('towns', () => {
    *   the setup screen need not name it
    * @param {Map<string, Promise>} placed - Where each area's town goes, as
    *   looked up so far in this setup (see `placeTown`); added to here
+   * @param {boolean} fromCache - Play the state from its cache as it is,
+   *   fetching nothing (see `setupTowns`)
    * @returns {Promise<{dataWindow: Object, sites: Array, employment: Array, totalJobs: Object}|{error: string}>}
    *   The state's sites and industry data (each industry's jobs, and every
    *   area's total), and the years they are for; or what to tell the player
    *   when there are none
    */
-  async function stateSites(state, isOneState, placed) {
+  async function stateSites(state, isOneState, placed, fromCache) {
     const where = isOneState ? '' : ` in ${stateName(state)}`
     const whose = isOneState ? "this state's" : `${stateName(state)}'s`
     const cacheName = sitesCacheName(state)
@@ -318,6 +329,9 @@ export const useTownsStore = defineStore('towns', () => {
     const noTowns = noTownsMessage(isOneState ? null : stateName(state))
     /** The cache whatever its years, or the message for the player */
     const fallBack = async (message) => (saved ? playFromCache(state, saved) : { error: message })
+
+    // A prebuilt board's data, put in the cache just now
+    if (fromCache) return fallBack(noTowns)
 
     // The state's latest years of jobs data
     let window

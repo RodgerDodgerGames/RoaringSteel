@@ -6,8 +6,16 @@
  * names each file by its contents.
  */
 
-import { describe, it, expect } from 'vitest'
-import { boardFileName, everyBoard, pickBoards } from '../../../scripts/boards/main.mjs'
+import { afterEach, beforeEach, describe, it, expect } from 'vitest'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  boardFileName,
+  earlierManifest,
+  everyBoard,
+  pickBoards
+} from '../../../scripts/boards/main.mjs'
 import { boardGroupings, boardKey, boardsFor, lower48Outlines } from '@/composables/setup/boards'
 import usStates from '@/config/usStates'
 
@@ -71,5 +79,36 @@ describe('boardFileName', () => {
     expect(name).toMatch(/^new-england-[0-9a-f]{12}\.json\.gz$/)
     expect(boardFileName('New England', Buffer.from('one'))).toBe(name)
     expect(boardFileName('New England', Buffer.from('two'))).not.toBe(name)
+  })
+})
+
+describe('earlierManifest', () => {
+  /** A board build folder, made for the test */
+  let outDir
+  beforeEach(async () => {
+    outDir = await mkdtemp(join(tmpdir(), 'board-build-'))
+  })
+  afterEach(() => rm(outDir, { recursive: true }))
+
+  /** Writes a version's manifest, listing one board */
+  const writeManifest = (version, towns) =>
+    writeFile(
+      join(outDir, `manifest-v${version}.json`),
+      JSON.stringify({ boards: { 44: { stats: { towns } } } })
+    )
+
+  it('gives the newest manifest before the version', async () => {
+    await writeManifest(1, 3)
+    await writeManifest(2, 5)
+    await writeManifest(4, 9)
+
+    expect((await earlierManifest(outDir, 4)).boards[44].stats.towns).toBe(5)
+    expect((await earlierManifest(outDir, 2)).boards[44].stats.towns).toBe(3)
+  })
+
+  it('gives a manifest listing no boards when there is none before', async () => {
+    await writeManifest(2, 5)
+
+    expect(await earlierManifest(outDir, 2)).toEqual({ boards: {} })
   })
 })

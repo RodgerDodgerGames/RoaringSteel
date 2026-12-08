@@ -41,8 +41,10 @@ import { waterPolygons } from '@/composables/map/waterData'
 import { useWaterStore } from '@/stores/water'
 import { createCellGrid, setCell, isEmptyGrid, withRoughness } from '@/composables/map/cellGrid'
 import { getGrid, getGridYears, putGrid } from '@/composables/database'
+import { BOARD_BUILD_VERSION } from '@/composables/setup/boardFile'
 import { gridApiConfig } from '@/config/grid'
 import { isRefusal, refusalMessage } from '@/composables/utils'
+import { useBoardsStore } from '@/stores/boards'
 
 /**
  * Whether a cell, with its terrain filled in, belongs on the board.
@@ -63,23 +65,17 @@ function isUsableCell(elevation, landCover, isWater) {
 }
 
 /**
- * Of the years a state's grid is kept for, the one closest to the year asked
- * for; between two equally close, the later. Used when the land cover server
- * cannot say which year it would serve.
+ * The years a state's grid is kept for, closest to the year asked for
+ * first; between two equally close, the later first. Used when the land
+ * cover server cannot say which year it would serve: the closest kept grid
+ * built by the current rules is played (see `generateGrid`).
  *
  * @param {Array<number>} keptYears - The years grids are kept for
  * @param {number} year - The year asked for
- * @returns {number|undefined} The closest, or undefined if none is kept
+ * @returns {Array<number>} The same years, closest first
  */
-function closestYear(keptYears, year) {
-  return keptYears.reduce((best, kept) => {
-    if (best === undefined) return kept
-    const distance = Math.abs(kept - year)
-    const bestDistance = Math.abs(best - year)
-    if (distance < bestDistance) return kept
-    if (distance === bestDistance && kept > best) return kept
-    return best
-  }, undefined)
+function byCloseness(keptYears, year) {
+  return [...keptYears].sort((a, b) => Math.abs(a - year) - Math.abs(b - year) || b - a)
 }
 
 export const useGridStore = defineStore('gridStore', () => {
@@ -119,11 +115,20 @@ export const useGridStore = defineStore('gridStore', () => {
 
   /**
    * What the grid in play was built from, or null while there is none:
-   * `{ state, bounds, cellSize, landCoverYear }` — the state's FIPS code,
-   * its bounding box, the cell size in meters and the year of land cover
-   * drawn. Autosaves record this in place of the grid itself, which is kept
-   * apart in the browser's database; a load finds the grid again by it (see
-   * `gridForSave`).
+   * `{ state, bounds, cellSize, landCoverYear, buildVersion, board }`:
+   * - `state`: the key it is kept under, a state's FIPS code or a region's
+   *   key (see `boardKey` in boards.js)
+   * - `bounds`: its bounding box
+   * - `cellSize`: the cell size in meters
+   * - `landCoverYear`: the year of land cover drawn
+   * - `buildVersion`: the board build version it was built by (see
+   *   boardFile.js)
+   * - `board`: the prebuilt board file it came from, or null for a grid
+   *   built in the browser
+   *
+   * Autosaves record this in place of the grid itself, which is kept apart
+   * in the browser's database; a load finds the grid again by it (see
+   * `gridForSave`). Saves made before build versions lack the last two.
    */
   const source = ref(null)
 
@@ -207,6 +212,11 @@ export const useGridStore = defineStore('gridStore', () => {
    * kept grid whose year is closest to the one asked for is used, as the
    * towns are when the Census Bureau is down.
    *
+   * Only a kept grid of the board build version this code is at is used
+   * (see boardFile.js): one built by older rules is built again. A grid put
+   * in the database from a prebuilt board counts as kept, and is used as
+   * one.
+   *
    * @param {string} stateFipsCode - The key the grid is kept under: a
    *   state's FIPS code, or a region's own key (see `boardKey` in boards.js)
    * @param {Array<number>} bounds - Bounding box [minLng, minLat, maxLng, maxLat]
@@ -226,7 +236,9 @@ export const useGridStore = defineStore('gridStore', () => {
         state: stateFipsCode,
         bounds,
         cellSize,
-        landCoverYear: record.landCoverYear
+        landCoverYear: record.landCoverYear,
+        buildVersion: BOARD_BUILD_VERSION,
+        board: record.board ?? null
       })
 
     // The year of land cover the server will draw: the one asked for, or the
@@ -236,9 +248,13 @@ export const useGridStore = defineStore('gridStore', () => {
       servedYear = await landCoverYearFor(landCoverYear)
     } catch (e) {
       console.error('Error looking up land cover years:', e)
-      const year = closestYear(await keptYears(stateFipsCode, cellSize), landCoverYear)
-      const closest = year === undefined ? undefined : await keptGrid(stateFipsCode, cellSize, year)
-      if (closest) return playKept(closest)
+      // The closest year with a grid kept by the current rules: the keys
+      // alone don't say which rules a grid was built by, so each is read
+      // in turn until one was
+      for (const year of byCloseness(await keptYears(stateFipsCode, cellSize), landCoverYear)) {
+        const closest = await keptGrid(stateFipsCode, cellSize, year, BOARD_BUILD_VERSION)
+        if (closest) return playKept(closest)
+      }
       return fail(
         isRefusal(e)
           ? refusalMessage('The land cover server', 'its years', e)
@@ -246,42 +262,139 @@ export const useGridStore = defineStore('gridStore', () => {
       )
     }
 
-    const sameYear = await keptGrid(stateFipsCode, cellSize, servedYear)
+    const sameYear = await keptGrid(stateFipsCode, cellSize, servedYear, BOARD_BUILD_VERSION)
     if (sameYear) return playKept(sameYear)
 
     const built = await buildGrid(bounds, cellSize, servedYear)
     if (!built) return false
-    const gridSource = { state: stateFipsCode, bounds, cellSize, landCoverYear: servedYear }
+    const gridSource = {
+      state: stateFipsCode,
+      bounds,
+      cellSize,
+      landCoverYear: servedYear,
+      buildVersion: BOARD_BUILD_VERSION,
+      board: null
+    }
     await keepGrid(gridSource, built)
     return setGrid(built, gridSource)
   }
 
   /**
+   * Puts a new game on a prebuilt board's grid, which the boards store has
+   * just put into the database (see its `installPrebuilt`). Nothing is
+   * asked of the land cover server: the board file says which year its
+   * land cover is from, and its cell size.
+   * @param {string} key - The board's key (see `boardKey` in boards.js)
+   * @param {Array<number>} bounds - The board's bounding box
+   * @param {{file: string, grid: Object}} prebuilt - The board file's path
+   *   and its grid record (see `putGrid`)
+   * @returns {Promise<boolean>} True once the grid is in play
+   */
+  async function playPrebuilt(key, bounds, { file, grid: record }) {
+    startProgress()
+    isGridGenerated.value = false
+    return (
+      (await ensureWater()) &&
+      setGrid(withRoughness(record.grid), {
+        state: key,
+        bounds,
+        cellSize: record.cellSize,
+        landCoverYear: record.landCoverYear,
+        buildVersion: record.buildVersion,
+        board: file
+      })
+    )
+  }
+
+  /**
    * The grid a saved game was played on, found by what the save recorded
-   * about it (see `source`): the kept grid for the same state, cell size and
-   * year or, if this browser has none, the same grid built again from the
-   * same year of land cover. Building it again shows the same progress as
-   * setting up a new game, and fails the same way, with `error` set.
+   * about it (see `source`), tried in this order:
+   * 1. The kept grid for the same state, cell size, year and build version,
+   *    from the same prebuilt board file (or, like it, built in the browser).
+   * 2. For a game on a prebuilt board, that board's file, downloaded again
+   *    (see the boards store's `savedBoardGrid`), and kept.
+   * 3. The kept grid for the same state, cell size, year and build version,
+   *    from another file or built in the browser: built by the same rules
+   *    from the same year, so the same terrain, or nearly.
+   * 4. For a save of an older build version, the kept grid for the same
+   *    state, cell size and year by the current rules: what building it
+   *    again would make.
+   * 5. The grid built again, from the same year of land cover, by the
+   *    current rules. Building it again shows the same progress as setting
+   *    up a new game, and fails the same way, with `error` set.
+   *
+   * A save made before build versions were recorded has none: grids kept
+   * before then have none either, and match it.
    *
    * The grid is handed back rather than put in play: the game being
    * replaced is still on screen until the load has everything it needs, so a
    * load that fails here leaves that game as it was.
    *
    * @param {Object} gridSource - What the save recorded (see `source`)
-   * @returns {Promise<Object|false>} The grid (see cellGrid.js), or false if
-   *   it could not be built
+   * @returns {Promise<{grid: Object, source: Object}|false>} The grid (see
+   *   cellGrid.js), and what it was built from, for the game to record from
+   *   now on; false if it could not be had
    */
   async function gridForSave(gridSource) {
-    const { state, bounds, cellSize, landCoverYear } = gridSource
+    const { state, bounds, cellSize, landCoverYear, buildVersion } = gridSource
+    const board = gridSource.board ?? null
     // Looked for before any progress is shown, so a quick load from the
     // kept grid does not flash the progress modal
-    const kept = await keptGrid(state, cellSize, landCoverYear)
-    if (kept) return (await ensureWater()) && kept.grid
+    const kept = await keptGrid(state, cellSize, landCoverYear, buildVersion)
+    if (kept && (kept.board ?? null) === board) {
+      return (await ensureWater()) && { grid: kept.grid, source: gridSource }
+    }
+
+    if (board) {
+      const record = await useBoardsStore().savedBoardGrid(board, state)
+      const isSame =
+        record?.cellSize === cellSize &&
+        record?.landCoverYear === landCoverYear &&
+        // A save made before versions were recorded can't say, and takes it
+        (buildVersion === undefined || record?.buildVersion === buildVersion)
+      if (isSame) {
+        if (!(await ensureWater())) return false
+        const source = { ...gridSource, buildVersion: record.buildVersion }
+        // Kept only if it is of the current rules: one of older rules would
+        // take the place of the grid new games on this board use (the
+        // database keeps one grid per board, cell size and year), and the
+        // browser keeps the file itself for the next load anyway
+        if (record.buildVersion === BOARD_BUILD_VERSION) await keepGrid(source, record.grid)
+        return { grid: withRoughness(record.grid), source }
+      }
+      if (record && !isSame) console.warn(`The board file ${board} isn't the grid the save names`)
+    }
+
+    if (kept) {
+      return (
+        (await ensureWater()) && {
+          grid: kept.grid,
+          source: { ...gridSource, board: kept.board ?? null }
+        }
+      )
+    }
+
+    // The grid by the current rules, for a save of an older version: kept,
+    // it is what building it again would make
+    const current =
+      buildVersion === BOARD_BUILD_VERSION
+        ? undefined
+        : await keptGrid(state, cellSize, landCoverYear, BOARD_BUILD_VERSION)
+    const currentSource = {
+      state,
+      bounds,
+      cellSize,
+      landCoverYear,
+      buildVersion: BOARD_BUILD_VERSION,
+      board: current?.board ?? null
+    }
+    if (current) return (await ensureWater()) && { grid: current.grid, source: currentSource }
 
     startProgress()
     const built = await buildGrid(bounds, cellSize, landCoverYear)
-    if (built) await keepGrid(gridSource, built)
-    return built
+    if (!built) return false
+    await keepGrid(currentSource, built)
+    return { grid: built, source: currentSource }
   }
 
   /**
@@ -513,14 +626,24 @@ export const useGridStore = defineStore('gridStore', () => {
   }
 
   /**
-   * The grid kept for a state, cell size and year, read as `keptYears` reads.
+   * The grid kept for a state, cell size and year, if it was built by the
+   * board build version asked for; read as `keptYears` reads. A grid of
+   * another version is passed over, as if none were kept: it was built by
+   * other rules (see boardFile.js).
+   * @param {string} state - The key it is kept under
+   * @param {number} cellSize - Cell size in meters
+   * @param {number} landCoverYear - The year of land cover
+   * @param {number|undefined} buildVersion - The build version wanted;
+   *   undefined for a save made before versions were recorded, which only
+   *   a grid kept before then matches
    * @returns {Promise<Object|undefined>} The record, or undefined
    */
-  async function keptGrid(state, cellSize, landCoverYear) {
+  async function keptGrid(state, cellSize, landCoverYear, buildVersion) {
     try {
       const record = await getGrid(state, cellSize, landCoverYear)
+      if (record?.buildVersion !== buildVersion) return undefined
       // A grid kept before #160 holds slope, read as its roughness
-      return record && { ...record, grid: withRoughness(record.grid) }
+      return { ...record, grid: withRoughness(record.grid) }
     } catch (e) {
       console.warn('Could not read the kept grid:', e)
       return undefined
@@ -528,16 +651,28 @@ export const useGridStore = defineStore('gridStore', () => {
   }
 
   /**
-   * Keeps a grid — one just built, or one a save file brought — so the next
-   * game on it, and the autosaves of this one, need not build it again. A
-   * grid that cannot be kept is still played; it is only built again next
-   * time.
+   * Keeps a grid — one just built, one a save file brought, or one
+   * downloaded for a saved game — so the next game on it, and the autosaves
+   * of this one, need not build it again. A grid that cannot be kept is
+   * still played; it is only built again next time.
+   *
+   * The database keeps one grid per board, cell size and year, whatever its
+   * build version or board file, so this replaces any other kept there: a
+   * saved game on the one replaced finds its grid by downloading or
+   * building it again (see `gridForSave`).
    * @param {Object} gridSource - What it was built from (see `source`)
    * @param {Object} built - The grid
    */
-  async function keepGrid({ state, cellSize, landCoverYear }, built) {
+  async function keepGrid({ state, cellSize, landCoverYear, buildVersion, board }, built) {
     try {
-      await putGrid({ state, cellSize, landCoverYear, grid: built })
+      await putGrid({
+        state,
+        cellSize,
+        landCoverYear,
+        buildVersion,
+        board: board ?? null,
+        grid: built
+      })
     } catch (e) {
       console.warn('Could not keep the grid:', e)
     }
@@ -557,6 +692,7 @@ export const useGridStore = defineStore('gridStore', () => {
     source,
     generateGrid,
     gridForSave,
+    playPrebuilt,
     keepGrid,
     clearError,
     ensureWater,

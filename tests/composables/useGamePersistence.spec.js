@@ -229,12 +229,35 @@ describe('useGamePersistence', () => {
     it('should build the grid again from the same year when the database has lost it', async () => {
       useGridStore().setGrid(grid, SOURCE) // never kept
       await persistence.autoSave()
-      const gridForSave = vi.spyOn(useGridStore(), 'gridForSave').mockResolvedValue(grid)
+      const gridForSave = vi
+        .spyOn(useGridStore(), 'gridForSave')
+        .mockResolvedValue({ grid, source: SOURCE })
 
       expect(await loadLatest()).toBe(true)
 
       expect(gridForSave).toHaveBeenCalledWith(SOURCE)
       expect(cellsOf(useGridStore().grid)).toEqual(cellsOf(grid))
+    })
+
+    it('should record from then on what the grid it found was built from', async () => {
+      // A save's grid built again by the current rules records their version
+      useGridStore().setGrid(grid, SOURCE)
+      await persistence.autoSave()
+      const rebuilt = { ...SOURCE, buildVersion: 2, board: null }
+      vi.spyOn(useGridStore(), 'gridForSave').mockResolvedValue({ grid, source: rebuilt })
+
+      expect(await loadLatest()).toBe(true)
+
+      expect(useGridStore().source).toEqual(rebuilt)
+    })
+
+    it('should take a save on a prebuilt board, and refuse one whose board is not a file', () => {
+      const save = persistence.serializeGameState()
+      save.terrain = { ...SOURCE, buildVersion: 2, board: 'boards/colorado-0123456789ab.json.gz' }
+      expect(persistence.validateSaveData(save).valid).toBe(true)
+
+      save.terrain = { ...SOURCE, buildVersion: 2, board: 7 }
+      expect(persistence.validateSaveData(save).valid).toBe(false)
     })
 
     it('should leave the game being played as it was when the grid cannot be built again', async () => {

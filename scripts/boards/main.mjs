@@ -15,15 +15,23 @@
  *   Older files are left in place, so a saved game can still find the board
  *   it was played on. A board whose data hasn't changed gets the same file,
  *   under the same name.
- * - `manifest.json`: every board's current file, with its counts, when it
- *   was built and the years its data comes from. A board that fails its
+ * - `manifest-v<version>.json`: every board's current file for the board
+ *   build version in the code (see `BOARD_BUILD_VERSION` in boardFile.js),
+ *   with its counts, when it was built and the years its data comes from.
+ *   The game reads the manifest of its own version. A board that fails its
  *   checks keeps its previous entry, and so its previous file (see
- *   checks.mjs).
+ *   checks.mjs). The manifests of earlier versions are left as they are,
+ *   for the code still at those versions.
  * - `report.json`: what this run did to each board it built, and why any
  *   failed.
  *
- * Both are written again after every board, so a run stopped partway
- * keeps the boards it finished.
+ * The manifest and the report are written again after every board, so a
+ * run stopped partway keeps the boards it finished.
+ *
+ * Each board's counts are compared with its last build (see
+ * `changeProblems` in checks.mjs): the one in this version's manifest, or,
+ * on the first run after the version is raised, the one in the newest
+ * earlier manifest.
  *
  * The run exits with code 1 if any board failed, so a scheduled job knows.
  *
@@ -36,9 +44,10 @@ import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { boardKey, boardGroupings, boardsFor, lower48Outlines } from '@/composables/setup/boards'
 import {
-  BOARD_FORMAT_VERSION,
+  BOARD_BUILD_VERSION,
   decodeBoardFile,
-  encodeBoardFile
+  encodeBoardFile,
+  manifestName
 } from '@/composables/setup/boardFile'
 import { buildBoard } from './buildBoard.mjs'
 import {
@@ -140,6 +149,22 @@ function packBoardFile(file) {
   return { error: "The board file doesn't read back as it was written" }
 }
 
+/**
+ * The manifest of the newest build version before this one that has one,
+ * for comparing each board's counts with on the first run after the
+ * version is raised (see the module's notes).
+ * @param {string} outDir - The output folder
+ * @param {number} version - This run's build version
+ * @returns {Promise<Object>} That manifest, or one listing no boards
+ */
+export async function earlierManifest(outDir, version) {
+  for (let earlier = version - 1; earlier >= 1; earlier--) {
+    const manifest = await readJson(join(outDir, manifestName(earlier)), null)
+    if (manifest) return manifest
+  }
+  return { boards: {} }
+}
+
 /** Reads a JSON file, or returns `fallback` if there isn't one */
 async function readJson(path, fallback) {
   try {
@@ -184,13 +209,15 @@ export async function buildBoards({
   const boardsDir = join(outDir, 'boards')
   await mkdir(boardsDir, { recursive: true })
 
-  const manifestPath = join(outDir, 'manifest.json')
+  const manifestPath = join(outDir, manifestName(BOARD_BUILD_VERSION))
   const manifest = await readJson(manifestPath, { boards: {} })
+  // What each board is compared with when this version has no build of it yet
+  const earlier = await earlierManifest(outDir, BOARD_BUILD_VERSION)
   const report = { startedAt: new Date().toISOString(), acceptChanges, boards: [] }
 
   /** Writes the manifest and the report as they stand */
   async function save() {
-    manifest.format = BOARD_FORMAT_VERSION
+    manifest.buildVersion = BOARD_BUILD_VERSION
     manifest.updatedAt = new Date().toISOString()
     await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
     report.updatedAt = manifest.updatedAt
@@ -215,7 +242,8 @@ export async function buildBoards({
     const seconds = Math.round((Date.now() - started) / 1000)
     const requests = outcomes.size
 
-    const previous = acceptChanges ? null : (manifest.boards[key]?.stats ?? null)
+    const lastBuild = manifest.boards[key] ?? earlier.boards?.[key]
+    const previous = acceptChanges ? null : (lastBuild?.stats ?? null)
     const problems = built.error
       ? [built.error, ...requestProblems(outcomes)]
       : boardProblems(built, outcomes, previous)

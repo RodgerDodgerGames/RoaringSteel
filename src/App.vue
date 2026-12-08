@@ -15,6 +15,7 @@ import GridProgressModal from './components/setup/GridProgressModal.vue'
 import { useGameStore } from '@/stores/game'
 import { useTownsStore } from '@/stores/towns'
 import { useGridStore } from '@/stores/grid'
+import { useBoardsStore } from '@/stores/boards'
 import { useDemandCardsStore } from '@/stores/demandCards'
 import { usePlayerStore } from '@/stores/players'
 import { useSettingsStore } from '@/stores/settings'
@@ -31,6 +32,7 @@ import { boardKey, boardStates } from '@/composables/setup/boards'
 const townsStore = useTownsStore()
 const gameStore = useGameStore()
 const gridStore = useGridStore()
+const boardsStore = useBoardsStore()
 const demandCardsStore = useDemandCardsStore()
 const playerStore = usePlayerStore()
 const settingsStore = useSettingsStore()
@@ -126,24 +128,35 @@ async function handlePlayGameClick() {
   gameStore.setGameSettings(settingsStore.settings)
 
   try {
+    // The board prebuilt, if it is: its file downloaded from our storage
+    // and its data put into the browser's database, so the setup below
+    // finds it all there and asks nothing of the government's servers.
+    // Otherwise null, and the board is built live (see the boards store).
+    const prebuilt = await boardsStore.installPrebuilt(region.value)
+
     // run setup towns after the region is selected
     // The towns of every state on the board; those whose main city is off
     // the board are left out
-    await townsStore.setupTowns(boardStates(region.value), region.value)
+    await townsStore.setupTowns(boardStates(region.value), region.value, {
+      fromCache: prebuilt !== null
+    })
     // Leave the modal up on failure, as for the grid below: it shows the
     // error and offers a retry
     if (townsStore.error) return
     // run cost grid setup
     // generate grid using the selected region bounds
     const bounds = turf.bbox(region.value)
-    const generated = await gridStore.generateGrid(
-      // A state's grid is kept under its FIPS code, a region's under its own key
-      boardKey(region.value),
-      bounds,
-      // As small as the cell budget allows for this region (see boardScale.js)
-      cellSizeFor(bounds),
-      townsStore.dataWindow.middle
-    )
+    // A state's grid is kept under its FIPS code, a region's under its own key
+    const key = boardKey(region.value)
+    const generated = prebuilt
+      ? await gridStore.playPrebuilt(key, bounds, prebuilt)
+      : await gridStore.generateGrid(
+          key,
+          bounds,
+          // As small as the cell budget allows for this region (see boardScale.js)
+          cellSizeFor(bounds),
+          townsStore.dataWindow.middle
+        )
 
     // Leave the modal up on failure so it can show the error and offer a retry.
     // Entering the game view here would drop the player onto an empty map.
@@ -200,11 +213,12 @@ function handleSetupRetry() {
   handlePlayGameClick()
 }
 
-// Player backed out of a failed town or grid setup
+// Player backed out of a failed town or grid setup, to choose another board
 function handleSetupCancel() {
   townsStore.clearError()
   gridStore.reset()
   isSettingUpGame.value = false
+  currentView.value = 'areaSelect'
 }
 </script>
 
@@ -226,6 +240,7 @@ function handleSetupCancel() {
     <!-- Grid Progress Modal -->
     <GridProgressModal
       :is-active="showProgressModal"
+      cancel-label="Choose Another Board"
       @retry="handleSetupRetry"
       @cancel="handleSetupCancel"
     />

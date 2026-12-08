@@ -98,11 +98,31 @@ npm run build-boards -- --offline --accept-changes       # after changing how bo
 ```
 
 It writes to `board-build/` (not committed): a gzipped file per board in
-`boards/`, `manifest.json` listing each board's current file, `report.json`
-on the last run, and a copy of every download in `copies/`. A board that fails
-its checks (a failed request, missing terrain, too big a change since its last
-build) keeps its previous file; `--accept-changes` skips the comparison with the
-last build, for the run after a deliberate change. See `scripts/build-boards.mjs`.
+`boards/`, `manifest-v<version>.json` listing each board's current file,
+`report.json` on the last run, and a copy of every download in `copies/`. A
+board that fails its checks (a failed request, missing terrain, too big a
+change since its last build) keeps its previous file; `--accept-changes` skips
+the comparison with the last build, for the run after a deliberate change. See
+`scripts/build-boards.mjs`.
+
+The version is the board build version, `BOARD_BUILD_VERSION` in
+`src/composables/setup/boardFile.js`. Raise it whenever a change makes boards
+built before it wrong (the grid's cells or terrain costs, the town or jobs
+data, or what a board file holds), then rebuild the boards. The game plays only
+boards of its own version, and builds a board live when there is none, so a
+release that changes the rules never plays an old file. Grids kept in players'
+browsers are retired the same way.
+
+The game fetches the boards from `VITE_BOARDS_URL`: our storage
+(`https://boards.roaringsteel.com`, in `.env`) for the live and preview
+sites, and `/boards` on the dev server (`.env.development`), which serves
+this checkout's `board-build/`. To play the boards built in another
+checkout, or to build every board live:
+
+```sh
+BOARDS_DIR=../roaring-steel-dev/board-build npm run dev  # another checkout's boards
+open "http://localhost:5173/?liveboards"                 # every board built live
+```
 
 ## Credits
 

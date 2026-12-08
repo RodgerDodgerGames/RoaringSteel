@@ -28,6 +28,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useGamePersistence } from '@/composables/useGamePersistence'
 import { useGridStore } from '@/stores/grid'
+import { useBoardsStore } from '@/stores/boards'
 import GridProgressModal from '@/components/setup/GridProgressModal.vue'
 
 // Component events
@@ -36,6 +37,7 @@ const emit = defineEmits(['close', 'game-loaded'])
 // Get persistence functionality from game persistence composable
 const { getAutoSaves, loadAutoSave, importFromFile } = useGamePersistence()
 const gridStore = useGridStore()
+const boardsStore = useBoardsStore()
 
 // Reactive state
 const autoSaves = ref([]) // List of available auto-save entries with metadata
@@ -44,10 +46,13 @@ const isLoading = ref(false) // Loading state during load operations
 const errorMessage = ref('') // Error feedback message
 const loadingId = ref(null) // The auto-save being loaded, kept for Try Again
 
-// The progress modal shows while an auto-save's grid is being built again,
-// and stays up with its error if that fails
+// The progress modal shows while an auto-save's grid is being downloaded
+// again (a prebuilt board's) or built again, and stays up with its error if
+// that fails
 const showGridProgress = computed(
-  () => loadingId.value !== null && (gridStore.currentPhase !== '' || !!gridStore.error)
+  () =>
+    loadingId.value !== null &&
+    (boardsStore.isDownloading || gridStore.currentPhase !== '' || !!gridStore.error)
 )
 
 // Load the auto-saves list when component mounts

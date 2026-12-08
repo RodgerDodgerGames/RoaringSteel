@@ -11,7 +11,7 @@
  * - Finding a saved game's grid again
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest'
 
 // Create hoisted mocks that can be configured per test. Each source is
 // planned (how many requests) and then fetched; the fetches are what the
@@ -47,7 +47,9 @@ import { useGridStore } from '@/stores/grid'
 import { nlcdCostMap } from '@/config/nlcd'
 import { RequestError } from '@/composables/utils'
 import { getGrid, getGridYears, putGrid } from '@/composables/database'
+import { BOARD_BUILD_VERSION } from '@/composables/setup/boardFile'
 import { makeTestGrid, cellsOf } from '../utils/testGrid'
+import { boardFile, FILE, FILE_GRID, KEY, serveBoards } from '../utils/testBoardFile'
 import { useWaterStore } from '@/stores/water'
 import { waterData, lake } from '../utils/testWater'
 
@@ -81,9 +83,19 @@ const idsOf = (grid) => cellsOf(grid).map((cell) => cell.id)
  * Keeps a grid in the database for state 27, as an earlier game would have.
  * @param {number} landCoverYear - The year it was drawn from
  * @param {Object} [grid] - The grid
+ * @param {Object} [more] - Anything else to record, such as another build
+ *   version or the board file it came from
  */
-const keep = (landCoverYear, grid = CACHED_GRID) =>
-  putGrid({ state: '27', cellSize: CELL_SIZE, landCoverYear, grid })
+const keep = (landCoverYear, grid = CACHED_GRID, more = {}) =>
+  putGrid({
+    state: '27',
+    cellSize: CELL_SIZE,
+    landCoverYear,
+    buildVersion: BOARD_BUILD_VERSION,
+    board: null,
+    grid,
+    ...more
+  })
 
 /** The land cover cost of the NLCD's open water, which is priced as ground */
 const NLCD_WATER = nlcdCostMap[11]
@@ -252,7 +264,9 @@ describe('Grid Store', () => {
         state: '27',
         bounds: BOUNDS_2_CELLS,
         cellSize: CELL_SIZE,
-        landCoverYear: YEAR - 1
+        landCoverYear: YEAR - 1,
+        buildVersion: BOARD_BUILD_VERSION,
+        board: null
       })
     })
 
@@ -296,7 +310,9 @@ describe('Grid Store', () => {
       state: '27',
       bounds: BOUNDS_2_CELLS,
       cellSize: CELL_SIZE,
-      landCoverYear: YEAR - 1
+      landCoverYear: YEAR - 1,
+      buildVersion: BOARD_BUILD_VERSION,
+      board: null
     }
 
     it('should hand back the kept grid without downloading anything', async () => {
@@ -304,7 +320,8 @@ describe('Grid Store', () => {
 
       const found = await gridStore.gridForSave(SAVED_SOURCE)
 
-      expect(cellsOf(found)).toEqual(cellsOf(CACHED_GRID))
+      expect(cellsOf(found.grid)).toEqual(cellsOf(CACHED_GRID))
+      expect(found.source).toEqual(SAVED_SOURCE)
       expect(mockLandCoverYearFor).not.toHaveBeenCalled()
       expect(mockFetchElevations).not.toHaveBeenCalled()
     })
@@ -317,7 +334,7 @@ describe('Grid Store', () => {
 
       const found = await gridStore.gridForSave(SAVED_SOURCE)
 
-      expect(idsOf(found)).toEqual(['0-0', '0-1'])
+      expect(idsOf(found.grid)).toEqual(['0-0', '0-1'])
       expect(mockLandCoverYearFor).not.toHaveBeenCalled()
       expect(mockPlanLandCover).toHaveBeenCalledWith(expect.any(Object), YEAR - 1)
     })
@@ -329,7 +346,7 @@ describe('Grid Store', () => {
       const found = await gridStore.gridForSave(SAVED_SOURCE)
 
       const kept = await getGrid('27', CELL_SIZE, YEAR - 1)
-      expect(cellsOf(kept.grid)).toEqual(cellsOf(found))
+      expect(cellsOf(kept.grid)).toEqual(cellsOf(found.grid))
     })
 
     it('should not put the grid in play, so a failed load leaves the game as it was', async () => {
@@ -342,6 +359,226 @@ describe('Grid Store', () => {
       expect(gridStore.error).toMatch(/elevation/i)
       expect(cellsOf(gridStore.grid)).toEqual(cellsOf(CACHED_GRID))
       expect(gridStore.source.landCoverYear).toBe(YEAR)
+    })
+  })
+
+  describe('board build versions', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('should build the grid again rather than use one kept from an older build version', async () => {
+      await keep(YEAR, CACHED_GRID, { buildVersion: BOARD_BUILD_VERSION - 1 })
+      mockFetchElevations.mockResolvedValue(heights(100, 200))
+      mockFetchLandCover.mockResolvedValue(landCover(5, 7))
+
+      await gridStore.generateGrid('27', BOUNDS_2_CELLS, CELL_SIZE, YEAR)
+
+      expect(mockFetchLandCover).toHaveBeenCalled()
+      expect(idsOf(gridStore.grid)).toEqual(['0-0', '0-1'])
+      expect((await getGrid('27', CELL_SIZE, YEAR)).buildVersion).toBe(BOARD_BUILD_VERSION)
+    })
+
+    it('should not fall back on a grid kept from an older build version when the server is down', async () => {
+      await keep(YEAR, CACHED_GRID, { buildVersion: BOARD_BUILD_VERSION - 1 })
+      mockLandCoverYearFor.mockRejectedValue(new Error('Network error'))
+
+      expect(await gridStore.generateGrid('27', BOUNDS_2_CELLS, CELL_SIZE, YEAR)).toBe(false)
+      expect(gridStore.error).toMatch(/land cover server/)
+    })
+
+    it('should fall back on the closest kept grid of the current version when the server is down', async () => {
+      // A closer grid of older rules is passed over for a farther one of the current
+      await keep(YEAR, CACHED_GRID, { buildVersion: BOARD_BUILD_VERSION - 1 })
+      await keep(YEAR - 2)
+      mockLandCoverYearFor.mockRejectedValue(new Error('Network error'))
+
+      expect(await gridStore.generateGrid('27', BOUNDS_2_CELLS, CELL_SIZE, YEAR)).toBe(true)
+      expect(gridStore.source.landCoverYear).toBe(YEAR - 2)
+    })
+
+    it('should use a kept grid from a prebuilt board, and record the board', async () => {
+      await keep(YEAR, CACHED_GRID, { board: FILE })
+
+      await gridStore.generateGrid('27', BOUNDS_2_CELLS, CELL_SIZE, YEAR)
+
+      expect(mockFetchElevations).not.toHaveBeenCalled()
+      expect(gridStore.source.board).toBe(FILE)
+    })
+  })
+
+  describe('playPrebuilt', () => {
+    it("should put the board file's grid in play, by its own cell size and year", async () => {
+      const { grid: record } = boardFile()
+
+      const result = await gridStore.playPrebuilt(KEY, BOUNDS_2_CELLS, { file: FILE, grid: record })
+
+      expect(result).toBe(true)
+      expect(cellsOf(gridStore.grid)).toEqual(cellsOf(FILE_GRID))
+      expect(gridStore.isGridGenerated).toBe(true)
+      expect(gridStore.source).toEqual({
+        state: KEY,
+        bounds: BOUNDS_2_CELLS,
+        cellSize: record.cellSize,
+        landCoverYear: record.landCoverYear,
+        buildVersion: BOARD_BUILD_VERSION,
+        board: FILE
+      })
+      expect(mockLandCoverYearFor).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('gridForSave on a prebuilt board', () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    /** What a save made on Rhode Island's prebuilt board records */
+    const SAVED_SOURCE = {
+      state: KEY,
+      bounds: BOUNDS_2_CELLS,
+      cellSize: CELL_SIZE,
+      landCoverYear: 2022,
+      buildVersion: BOARD_BUILD_VERSION,
+      board: FILE
+    }
+
+    /** Keeps a grid for Rhode Island, as setting up a game would have */
+    const keepRI = (more) =>
+      putGrid({
+        state: KEY,
+        cellSize: CELL_SIZE,
+        landCoverYear: 2022,
+        buildVersion: BOARD_BUILD_VERSION,
+        board: FILE,
+        grid: CACHED_GRID,
+        ...more
+      })
+
+    it("should hand back the kept grid from the save's board file without downloading", async () => {
+      const fetch = serveBoards()
+      await keepRI()
+
+      const found = await gridStore.gridForSave(SAVED_SOURCE)
+
+      expect(cellsOf(found.grid)).toEqual(cellsOf(CACHED_GRID))
+      expect(found.source).toEqual(SAVED_SOURCE)
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it("should download the save's board file when this browser does not keep it, and keep it", async () => {
+      serveBoards()
+
+      const found = await gridStore.gridForSave(SAVED_SOURCE)
+
+      expect(cellsOf(found.grid)).toEqual(cellsOf(FILE_GRID))
+      expect(found.source).toEqual(SAVED_SOURCE)
+      expect(mockFetchElevations).not.toHaveBeenCalled()
+      const kept = await getGrid(KEY, CELL_SIZE, 2022)
+      expect(cellsOf(kept.grid)).toEqual(cellsOf(FILE_GRID))
+      expect(kept.board).toBe(FILE)
+    })
+
+    it("should download the save's board file of an older build version", async () => {
+      // A newer one is kept, from a game since: the save was played on the older
+      await keepRI({ board: 'boards/rhode-island-newer.json.gz' })
+      const older = BOARD_BUILD_VERSION - 1
+      serveBoards({
+        file: boardFile({ buildVersion: older, grid: { ...boardFile().grid, buildVersion: older } })
+      })
+
+      const found = await gridStore.gridForSave({ ...SAVED_SOURCE, buildVersion: older })
+
+      expect(cellsOf(found.grid)).toEqual(cellsOf(FILE_GRID))
+      expect(found.source.buildVersion).toBe(older)
+      // Not kept in place of the newer grid new games on the board use
+      expect((await getGrid(KEY, CELL_SIZE, 2022)).buildVersion).toBe(BOARD_BUILD_VERSION)
+    })
+
+    it('should not take a board file of another version than the save names', async () => {
+      const older = BOARD_BUILD_VERSION - 1
+      serveBoards({ file: boardFile({ grid: { ...boardFile().grid, buildVersion: older } }) })
+      mockFetchElevations.mockResolvedValue(heights(100, 200))
+      mockFetchLandCover.mockResolvedValue(landCover(5, 7))
+
+      const found = await gridStore.gridForSave(SAVED_SOURCE)
+
+      expect(idsOf(found.grid)).toEqual(['0-0', '0-1'])
+      expect(found.source.board).toBeNull()
+    })
+
+    it("should use a kept grid of the same version and year when the save's board file is gone", async () => {
+      serveBoards({ file: null })
+      await keepRI({ board: 'boards/rhode-island-newer.json.gz' })
+
+      const found = await gridStore.gridForSave(SAVED_SOURCE)
+
+      expect(cellsOf(found.grid)).toEqual(cellsOf(CACHED_GRID))
+      expect(found.source.board).toBe('boards/rhode-island-newer.json.gz')
+      expect(mockFetchElevations).not.toHaveBeenCalled()
+    })
+
+    it("should build the grid again when the board file isn't the grid the save names", async () => {
+      // Another cell size: the save's track would not sit on it
+      serveBoards({ file: boardFile({ grid: { ...boardFile().grid, cellSize: 5000 } }) })
+      mockFetchElevations.mockResolvedValue(heights(100, 200))
+      mockFetchLandCover.mockResolvedValue(landCover(5, 7))
+
+      const found = await gridStore.gridForSave(SAVED_SOURCE)
+
+      expect(idsOf(found.grid)).toEqual(['0-0', '0-1'])
+      expect(found.source).toEqual({
+        ...SAVED_SOURCE,
+        buildVersion: BOARD_BUILD_VERSION,
+        board: null
+      })
+    })
+  })
+
+  describe('gridForSave on a save made before build versions', () => {
+    /** What such a save records: no build version, no board */
+    const OLD_SOURCE = {
+      state: '27',
+      bounds: BOUNDS_2_CELLS,
+      cellSize: CELL_SIZE,
+      landCoverYear: YEAR
+    }
+
+    it('should hand back a grid kept from before build versions', async () => {
+      await putGrid({ state: '27', cellSize: CELL_SIZE, landCoverYear: YEAR, grid: CACHED_GRID })
+
+      const found = await gridStore.gridForSave(OLD_SOURCE)
+
+      expect(cellsOf(found.grid)).toEqual(cellsOf(CACHED_GRID))
+      expect(mockFetchElevations).not.toHaveBeenCalled()
+    })
+
+    it('should use a grid kept by the current rules, as building it again would make that', async () => {
+      await keep(YEAR, CACHED_GRID, { board: FILE })
+
+      const found = await gridStore.gridForSave(OLD_SOURCE)
+
+      expect(cellsOf(found.grid)).toEqual(cellsOf(CACHED_GRID))
+      expect(found.source).toEqual({
+        ...OLD_SOURCE,
+        buildVersion: BOARD_BUILD_VERSION,
+        board: FILE
+      })
+      expect(mockFetchElevations).not.toHaveBeenCalled()
+    })
+
+    it('should build the grid again by the current rules when none is kept, and record that', async () => {
+      mockFetchElevations.mockResolvedValue(heights(100, 200))
+      mockFetchLandCover.mockResolvedValue(landCover(5, 7))
+
+      const found = await gridStore.gridForSave(OLD_SOURCE)
+
+      expect(idsOf(found.grid)).toEqual(['0-0', '0-1'])
+      expect(found.source).toEqual({
+        ...OLD_SOURCE,
+        buildVersion: BOARD_BUILD_VERSION,
+        board: null
+      })
     })
   })
 

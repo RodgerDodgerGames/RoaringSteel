@@ -363,6 +363,32 @@ describe('Towns Store', () => {
     })
   })
 
+  describe('setupTowns from a prebuilt board', () => {
+    it('should play the cached towns for the years they were built for, asking nothing', async () => {
+      // A prebuilt board's data, put in the cache just before
+      await writeCache('townSites_27', EARLIER_CACHE)
+
+      await townsStore.setupTowns('27', null, { fromCache: true })
+
+      expect(msaCodes(townsStore.towns)).toEqual(['12345'])
+      expect(townsStore.dataWindow).toEqual(EARLIER_WINDOW)
+      expect(townsStore.error).toBeNull()
+      expect(mockFetchDataWindow).not.toHaveBeenCalled()
+      expect(mockFetchPopulationData).not.toHaveBeenCalled()
+      expect(industryStore.useIndustryData).toHaveBeenCalledWith('27', EARLIER_WINDOW, {
+        anyWindow: true
+      })
+    })
+
+    it('should report an error when a state has nothing cached', async () => {
+      await townsStore.setupTowns('27', null, { fromCache: true })
+
+      expect(townsStore.error).not.toBeNull()
+      expect(townsStore.towns).toEqual([])
+      expect(mockFetchDataWindow).not.toHaveBeenCalled()
+    })
+  })
+
   describe('setupTowns loading states', () => {
     it('should set isLoadingIndustry to true during industry fetch', async () => {
       const loadingStates = []

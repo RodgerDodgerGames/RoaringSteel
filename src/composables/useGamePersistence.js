@@ -10,9 +10,11 @@
  *
  * An autosave does not hold the grid. The grid is kept once in the
  * browser's database, apart from the saves (see stores/grid.js), and an
- * autosave records only what it was built from: state, bounds, cell size
- * and year of land cover. Loading the autosave finds the grid by those, or
- * builds it again from the same year if this browser no longer has it. An
+ * autosave records only what it was built from: state, bounds, cell size,
+ * year of land cover, board build version and, on a prebuilt board, the
+ * board file. Loading the autosave finds the grid by those, downloads the
+ * board file again, or builds the grid again from the same year if this
+ * browser no longer has it (see the grid store's `gridForSave`). An
  * exported file does hold the grid, packed (see cellGrid.js), so it loads
  * anywhere, even offline.
  *
@@ -146,9 +148,14 @@ export function useGamePersistence() {
       validation.warnings.forEach((w) => console.warn('Save data warning:', w))
 
       let cellGrid = validation.grid
+      // What the grid was built from, as the game records it from now on: an
+      // autosave's grid may be found built anew, by the current rules
+      let terrain = data.terrain
       if (!cellGrid && data.terrain) {
-        cellGrid = await gridStore.gridForSave(data.terrain)
-        if (!cellGrid) return false
+        const found = await gridStore.gridForSave(data.terrain)
+        if (!found) return false
+        cellGrid = found.grid
+        terrain = found.source
       }
       // A file's grid needs the water data too, for its rivers (see the grid
       // store); a grid found for an autosave has it loaded already
@@ -164,7 +171,7 @@ export function useGamePersistence() {
         ensureSingleActivePlayer()
       }
       if (data.towns) townsStore.setTowns(data.towns)
-      if (cellGrid) gridStore.setGrid(cellGrid, data.terrain)
+      if (cellGrid) gridStore.setGrid(cellGrid, terrain)
       // A file's grid is kept like one just built, so this game's autosaves
       // find it here, even offline
       if (validation.grid && data.terrain) await gridStore.keepGrid(data.terrain, validation.grid)
@@ -331,7 +338,10 @@ export function useGamePersistence() {
       terrain.bounds.every(Number.isFinite) &&
       Number.isFinite(terrain.cellSize) &&
       terrain.cellSize > 0 &&
-      Number.isInteger(terrain.landCoverYear)
+      Number.isInteger(terrain.landCoverYear) &&
+      // Both left out by saves made before they were recorded
+      (terrain.buildVersion === undefined || Number.isInteger(terrain.buildVersion)) &&
+      (terrain.board == null || typeof terrain.board === 'string')
     )
   }
 

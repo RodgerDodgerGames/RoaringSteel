@@ -33,10 +33,13 @@ const DB_NAME = 'roaring-steel'
 
 /**
  * The database's version. Raise it, with a step in `upgrade` below, to add
- * or change a store — and also whenever the way a grid is built changes (its
- * costs, its cells), clearing `grids` in that step: kept grids are found by
- * state, cell size and year alone, so a grid built the old way would
- * otherwise go on being used.
+ * or change a store.
+ *
+ * Up to version 8 it was also raised whenever the way a grid is built
+ * changed, to clear the kept grids. Now each kept grid records the board
+ * build version it was built by, and a new game passes over one of another
+ * version (see `BOARD_BUILD_VERSION` in boardFile.js), so a change to how
+ * grids are built raises that instead.
  */
 const DB_VERSION = 8
 
@@ -189,6 +192,10 @@ export function getAutoSave(id) {
  * @param {string} record.state - The state's FIPS code
  * @param {number} record.cellSize - Cell size in meters
  * @param {number} record.landCoverYear - The year of land cover it was drawn from
+ * @param {number} record.buildVersion - The board build version it was built
+ *   by (see boardFile.js)
+ * @param {string|null} record.board - The prebuilt board file it came from,
+ *   or null for a grid built in this browser
  * @param {Object} record.grid - The grid (see cellGrid.js)
  * @returns {Promise<void>}
  */
@@ -218,6 +225,48 @@ export async function getGridYears(state, cellSize) {
   const range = IDBKeyRange.bound([state, cellSize, -Infinity], [state, cellSize, Infinity])
   const keys = await withDatabase((db) => db.getAllKeys('grids', range))
   return keys.map(([, , landCoverYear]) => landCoverYear)
+}
+
+// PREBUILT BOARDS
+
+/**
+ * Puts a prebuilt board's records into the database (see boardFile.js): its
+ * states' town and jobs caches, and its grid, replacing what was kept under
+ * the same names and key. All are written in one go, so a failure leaves
+ * none of them half done; and unlike `writeCache`, a failure is passed on,
+ * as a board that isn't in the database can't be set up from it.
+ * @param {Object} caches - What to keep, by cache name ("townSites_27")
+ * @param {Object} gridRecord - The grid record (see `putGrid`)
+ * @returns {Promise<void>}
+ * @throws When the database can't be written
+ */
+export function putBoard(caches, gridRecord) {
+  return withDatabase(async (db) => {
+    const tx = db.transaction(['caches', 'grids'], 'readwrite')
+    // Each write as it is asked for, and the transaction's end
+    const pending = [tx.done]
+    try {
+      Object.entries(caches).forEach(([name, value]) =>
+        pending.push(tx.objectStore('caches').put(value, name))
+      )
+      pending.push(tx.objectStore('grids').put(gridRecord))
+      await Promise.all(pending)
+    } catch (e) {
+      // A record the database refuses outright (one it can't key, say)
+      // throws without ending the transaction, which would then keep the
+      // writes before it: it is abandoned instead. (One already ended can't
+      // be, and has kept nothing.)
+      try {
+        tx.abort()
+      } catch {
+        // Already ended
+      }
+      // The writes abandoned fail as the transaction ends; waited for, so
+      // none of those failures goes unheard
+      await Promise.allSettled(pending)
+      throw e
+    }
+  })
 }
 
 // TOWNS AND INDUSTRY

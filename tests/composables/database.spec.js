@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   getGrid,
   getGridYears,
+  putBoard,
   putGrid,
   readCache,
   writeCache,
@@ -147,6 +148,28 @@ describe('database', () => {
 
       expect(await readCache('towns_27')).toBeUndefined()
       await expect(writeCache('towns_27', {})).resolves.toBeUndefined()
+    })
+  })
+
+  describe('putBoard', () => {
+    const record = { state: '44', cellSize: 5000, landCoverYear: 2022, buildVersion: 2, grid: {} }
+    const caches = { townSites_44: { sites: [1] }, industryJobs_44: { codes: ['3361'] } }
+
+    it("puts a prebuilt board's caches and grid into the database", async () => {
+      await putBoard(caches, record)
+
+      expect(await readCache('townSites_44')).toEqual(caches.townSites_44)
+      expect(await readCache('industryJobs_44')).toEqual(caches.industryJobs_44)
+      expect((await getGrid('44', 5000, 2022)).buildVersion).toBe(2)
+    })
+
+    it('writes none of it when any of it cannot be written, and says so', async () => {
+      // No state: the grid can't be keyed
+      const unkeyed = { ...record, state: undefined }
+
+      await expect(putBoard(caches, unkeyed)).rejects.toThrow()
+
+      expect(await readCache('townSites_44')).toBeUndefined()
     })
   })
 

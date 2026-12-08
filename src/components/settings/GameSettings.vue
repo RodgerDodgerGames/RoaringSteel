@@ -46,8 +46,7 @@ defineProps({
       </label>
     </div>
     <p class="help">
-      Off, a player's track may start in any town. On, every network grows out of a major city, as
-      in Empire Builder.
+      Off, a player's track may start in any town. On, every network must grow out of a major city.
     </p>
   </div>
 

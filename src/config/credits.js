@@ -13,11 +13,14 @@
  * @module config/credits
  */
 
-/** The board game this is a version of */
-export const BOARD_GAME_URL = 'https://boardgamegeek.com/boardgame/168/empire-builder'
-
 /** Where the game's code lives */
 export const REPOSITORY_URL = 'https://github.com/RodgerDodgerGames/RoaringSteel'
+
+/** Where players report bugs and send ideas, for now */
+export const ISSUES_URL = `${REPOSITORY_URL}/issues`
+
+/** The game's own license (MIT) */
+export const LICENSE_URL = `${REPOSITORY_URL}/blob/main/LICENSE`
 
 /**
  * The notice the Census Bureau's terms ask every app using its API to show,

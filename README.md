@@ -1,26 +1,57 @@
-# roaring-steel
+# Roaring Steel
 
-This is a browser-based version of the legendary railroad building board game [Empire Builder](https://boardgamegeek.com/boardgame/168/empire-builder). Since this is the internet, this game will update the locations and commodities according to the latest available data from the US Census and the US Department of Labor. Play versus your friends or play solo against computer players. Either way, have fun building your railroad empire.
+A pick-up-and-deliver railroad game played on real maps of the US. Lay track
+across real terrain, carry goods between real towns, and race your rivals to
+build the richest railroad.
 
-## Installation
+The towns and what they make come from the latest government data: each
+metro area's population from the Census Bureau's American Community Survey,
+and its jobs by industry from the Census Bureau's Quarterly Workforce
+Indicators. The terrain comes from U.S. Geological Survey elevation and land
+cover, so mountains, forests, wetlands and cities cost what they should to
+build through. Play with friends on one device, taking turns, or against
+computer players.
 
-Run `npm install roaring-steel`
+**Roaring Steel is in Beta.** Things will change, and a game saved in one
+version may not load in the next.
 
-## Architecture
+## Play
 
-The app is built with [Vite](https://vitejs.dev/) and [Vue](https://vuejs.org/). [Bulma](https://bulma.io/) is used as a CSS framework.
+In your browser at https://roaringsteel.com. There's nothing to install.
+
+## Feedback
+
+Found a bug, or have an idea? Open an issue at
+https://github.com/RodgerDodgerGames/RoaringSteel/issues.
+
+## Privacy
+
+Roaring Steel has no accounts and collects nothing about you. Your saved games
+and settings stay in your own browser.
+
+To set up a board, the game downloads public data from the Census Bureau and
+the U.S. Geological Survey, prebuilt boards from boards.roaringsteel.com, and
+the map's pictures from Mapbox. Like any website, those servers see your
+browser's IP address when it asks them for something.
 
 ## Development
 
+The game is built with [Vite](https://vitejs.dev/), [Vue](https://vuejs.org/)
+and [Pinia](https://pinia.vuejs.org/), with [Leaflet](https://leafletjs.com/)
+for the map and [Bulma](https://bulma.io/) for styles.
+
 ```sh
-npm install
+git clone https://github.com/RodgerDodgerGames/RoaringSteel.git
+cd RoaringSteel
+npm ci
 npm run dev        # dev server at localhost:5173
 npm run test:run   # test suite
+npm run lint       # lint
 npm run build      # production build
 ```
 
-See [docs/workflow.md](docs/workflow.md) for how work moves from issue to merge, and
-[docs/codebase_analysis.md](docs/codebase_analysis.md) for a technical analysis of the codebase (dated December 2025).
+See [docs/codebase_analysis.md](docs/codebase_analysis.md) for a technical
+analysis of the codebase (dated December 2025).
 
 ## Deploying
 
@@ -210,7 +241,23 @@ Until the secrets are set, each run says R2 isn't set up and stops. R2's free
 tier holds 10 GB. The saved downloads are most of it, so check their size after
 the first refresh: `npx wrangler r2 bucket info roaring-steel-board-copies`.
 
-## Credits
+## Credits and licenses
+
+Roaring Steel's code is under the MIT License (see `LICENSE`). What it's built
+on keeps its own terms:
+
+- The Census Bureau's and the U.S. Geological Survey's data are public domain,
+  as are Natural Earth's.
+- The map background is used under Mapbox's terms; its map data is
+  OpenStreetMap's, under the Open Database License.
+- The commodity icons are under CC BY 3.0, and Font Awesome's icons under
+  CC BY 4.0.
+- The typefaces from Google Fonts are under the SIL Open Font License. Eutemia I
+  and Saddlebag are under the 1001 Fonts Free For Commercial Use License (in
+  `src/assets/fonts/`).
+
+This product uses the Census Bureau Data API but is not endorsed or certified
+by the Census Bureau.
 
 The game's About dialog lists every credit; the list lives in `src/config/credits.js`.
 
@@ -218,10 +265,10 @@ The game's About dialog lists every credit; the list lives in `src/config/credit
 - Elevation: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen, on AWS Open Data). United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration.
 - Land cover: [Annual National Land Cover Database](https://www.mrlc.gov/data/project/annual-nlcd) (Annual NLCD), U.S. Geological Survey and the MRLC Consortium
 - Rivers, lakes, sea and bays: [Natural Earth](https://www.naturalearthdata.com/). Made with Natural Earth. Free vector and raster map data @ naturalearthdata.com.
-- Towns and industries: [U.S. Census Bureau](https://www.census.gov/data/developers.html) (American Community Survey, Quarterly Workforce Indicators, TIGERweb). This product uses the Census Bureau Data API but is not endorsed or certified by the Census Bureau.
+- Towns and industries: [U.S. Census Bureau](https://www.census.gov/data/developers.html) (American Community Survey, Quarterly Workforce Indicators, TIGERweb)
 - Town locations: [U.S. Geological Survey](https://www.usgs.gov/tools/geographic-names-information-system-gnis) (Geographic Names Information System)
 - Commodity icons: [game-icons.net](https://game-icons.net) (CC BY 3.0; authors in `src/assets/icons/commodities/CREDITS.md`)
-- Typefaces: Eutemia I, Saddlebag and Steelplate Textura, from [1001 Fonts](https://www.1001fonts.com/)
+- Typefaces: Rye, Oswald, Averia Serif Libre, Barlow Semi Condensed and Libre Baskerville, from [Google Fonts](https://fonts.google.com/) (served from the site, through [Fontsource](https://fontsource.org/)); Eutemia I and Saddlebag, from [1001 Fonts](https://www.1001fonts.com/)
 - Interface icons: [Font Awesome](https://fontawesome.com/)
 - Built with [Vue](https://vuejs.org/), [Pinia](https://pinia.vuejs.org/), [Leaflet](https://leafletjs.com/), [Turf.js](https://turfjs.org/) and [Bulma](https://bulma.io/)
 

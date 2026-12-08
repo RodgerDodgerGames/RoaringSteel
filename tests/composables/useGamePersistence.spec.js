@@ -19,7 +19,7 @@ import { useGridStore } from '@/stores/grid'
 import { useMapStore } from '@/stores/map'
 import { useHistoryStore } from '@/stores/history'
 import { BUILD_VIEW, PLAN_VIEW } from '@/composables/map/mapViews'
-import { useGamePersistence } from '@/composables/useGamePersistence'
+import { OTHER_VERSION_MESSAGE, useGamePersistence } from '@/composables/useGamePersistence'
 import { getGrid, putGrid } from '@/composables/database'
 import { makeTestGrid, cellsOf } from '../utils/testGrid'
 
@@ -364,6 +364,34 @@ describe('useGamePersistence', () => {
       expect(await persistence.deserializeGameState(save)).toBe(false)
       // Nothing of the game being played was cleared
       expect(trackStore.segments).toHaveLength(1)
+    })
+
+    it("should tell the player, kindly, why a save from another version won't load", async () => {
+      const save = persistence.serializeGameState()
+      save.version = '2.0.0'
+
+      expect(await persistence.deserializeGameState(save)).toBe(false)
+      expect(persistence.loadProblem.value).toBe(OTHER_VERSION_MESSAGE)
+    })
+
+    it("should forget an old save's message when the next file can't even be read", async () => {
+      const old = persistence.serializeGameState()
+      old.version = '2.0.0'
+      await persistence.deserializeGameState(old)
+
+      expect(await persistence.importFromFile({ text: async () => 'not json' })).toBe(false)
+      expect(persistence.loadProblem.value).toBeNull()
+    })
+
+    it('should have nothing more to say about a save broken some other way', async () => {
+      const old = persistence.serializeGameState()
+      old.version = '2.0.0'
+      await persistence.deserializeGameState(old)
+      const broken = persistence.serializeGameState()
+      delete broken.players
+
+      expect(await persistence.deserializeGameState(broken)).toBe(false)
+      expect(persistence.loadProblem.value).toBeNull()
     })
 
     it('should refuse a save with no version', () => {

@@ -10,6 +10,7 @@ import SetupConfirmView from '@/views/SetupConfirmView.vue'
 import GameView from './views/GameView.vue'
 import WelcomeView from './views/WelcomeView.vue'
 import GridProgressModal from './components/setup/GridProgressModal.vue'
+import BetaNotice from './components/dialogs/BetaNotice.vue'
 
 // import stores
 import { useGameStore } from '@/stores/game'
@@ -49,6 +50,10 @@ useTheme()
 // (areaSelect), then the Confirm Setup page (setupConfirm), which starts
 // the game.
 const currentView = ref('welcome')
+
+// The Beta notice opens every page load, over whatever comes first (see
+// BetaNotice.vue)
+const showBetaNotice = ref(true)
 
 // which step the welcome view opens on (see WelcomeView's initialPane)
 const welcomePane = ref('gameButtons')
@@ -244,6 +249,7 @@ function handleSetupCancel() {
       @retry="handleSetupRetry"
       @cancel="handleSetupCancel"
     />
+    <BetaNotice v-if="showBetaNotice" @close="showBetaNotice = false" />
   </div>
 </template>
 

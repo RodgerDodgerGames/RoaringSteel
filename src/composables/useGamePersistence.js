@@ -452,6 +452,8 @@ export function useGamePersistence() {
    * @returns {Promise<boolean>} True if successful
    */
   async function loadAutoSave(id) {
+    // Each load says only why it failed, never why the last one did
+    loadProblem.value = null
     try {
       const data = await getAutoSave(id)
       if (!data) {
@@ -506,6 +508,7 @@ export function useGamePersistence() {
    * @returns {Promise<boolean>} True if successful
    */
   async function importFromFile(file) {
+    loadProblem.value = null
     try {
       const text = await file.text()
       const data = JSON.parse(text)

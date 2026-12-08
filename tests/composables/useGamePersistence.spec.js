@@ -374,6 +374,15 @@ describe('useGamePersistence', () => {
       expect(persistence.loadProblem.value).toBe(OTHER_VERSION_MESSAGE)
     })
 
+    it("should forget an old save's message when the next file can't even be read", async () => {
+      const old = persistence.serializeGameState()
+      old.version = '2.0.0'
+      await persistence.deserializeGameState(old)
+
+      expect(await persistence.importFromFile({ text: async () => 'not json' })).toBe(false)
+      expect(persistence.loadProblem.value).toBeNull()
+    })
+
     it('should have nothing more to say about a save broken some other way', async () => {
       const old = persistence.serializeGameState()
       old.version = '2.0.0'

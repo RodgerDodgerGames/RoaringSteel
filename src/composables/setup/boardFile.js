@@ -60,9 +60,11 @@
  * History: 1 was the first prebuilt boards (#197). 2 (2026-12-07) came with
  * a bigger cell budget (150,000), 24 pixels to a cell and open water priced
  * at 1,000, and with the version first recorded on kept grids, so every grid
- * kept before it is retired.
+ * kept before it is retired. 3 (2026-12-08) went back to 16 pixels to a
+ * cell, as at 1: 24 cost about four times the requests, and on the smaller
+ * boards only cut the 30-meter land cover into pixels finer than it is.
  */
-export const BOARD_BUILD_VERSION = 2
+export const BOARD_BUILD_VERSION = 3
 
 /**
  * The name of the manifest listing the prebuilt boards of a build version:

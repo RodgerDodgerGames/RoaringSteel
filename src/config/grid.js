@@ -59,7 +59,7 @@ export const gridApiConfig = {
    * pixels to a cell; elevation tiles come at the coarsest zoom with at
    * least this many.
    */
-  pixelsPerCell: 24,
+  pixelsPerCell: 16,
 
   /** Width and height of each land cover image, in pixels */
   landCoverImageSize: 1024,

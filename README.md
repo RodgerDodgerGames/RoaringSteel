@@ -204,43 +204,6 @@ GitHub pauses scheduled workflows in a repository with no commits for 60
 days, and emails the owner. To turn it back on:
 `gh workflow enable refresh-boards.yml`.
 
-#### One-time R2 setup
-
-Done once, by the repository owner, after turning R2 on for the account:
-
-1. Make the buckets, put the boards on their subdomain, and let the sites
-   read them (CORS rules in `scripts/boards/r2-cors.json`). The zone ID is
-   on the roaringsteel.com overview page.
-
-   ```sh
-   npx wrangler login
-   npx wrangler r2 bucket create roaring-steel-boards
-   npx wrangler r2 bucket create roaring-steel-board-copies
-   npx wrangler r2 bucket domain add roaring-steel-boards --domain boards.roaringsteel.com --zone-id <zone id> --min-tls 1.2
-   npx wrangler r2 bucket cors set roaring-steel-boards --file scripts/boards/r2-cors.json
-   ```
-
-2. Create an R2 API token with Object Read & Write, limited to those two
-   buckets (Wrangler can't make one), and store its access key ID and secret
-   in GitHub. The Action also uses `CLOUDFLARE_ACCOUNT_ID`, stored for
-   deploying.
-
-   ```sh
-   gh secret set R2_ACCESS_KEY_ID
-   gh secret set R2_SECRET_ACCESS_KEY
-   ```
-
-3. Start the first refresh. It builds every board live, in a few parts over
-   several hours:
-
-   ```sh
-   gh workflow run refresh-boards.yml -f ref=dev
-   ```
-
-Until the secrets are set, each run says R2 isn't set up and stops. R2's free
-tier holds 10 GB. The saved downloads are most of it, so check their size after
-the first refresh: `npx wrangler r2 bucket info roaring-steel-board-copies`.
-
 ## Credits and licenses
 
 Roaring Steel's code is under the MIT License (see `LICENSE`). What it's built

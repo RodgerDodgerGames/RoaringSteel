@@ -1,8 +1,11 @@
 <!--
   AboutDialog.vue
 
-  What the game is, which version this is, where its code lives, and the
-  credits for everything it is built on (see config/credits.js). Opens from
+  What the game is, that it's in Beta, which version this is, where its code
+  lives, how to send feedback, what it does with players' information, and
+  the credits for everything it is built on (see config/credits.js). The
+  wording matches the README's. It describes the game plainly and names no
+  other game or publisher (#201). Opens from
   the About button on the New Game steps (AboutButton), from the Game menu
   during play, and from the Credits link on each map.
 
@@ -14,7 +17,13 @@
 
 <script setup>
 import { version } from '../../../package.json'
-import { BOARD_GAME_URL, CENSUS_NOTICE, CREDIT_GROUPS, REPOSITORY_URL } from '@/config/credits'
+import {
+  CENSUS_NOTICE,
+  CREDIT_GROUPS,
+  ISSUES_URL,
+  LICENSE_URL,
+  REPOSITORY_URL
+} from '@/config/credits'
 
 const emit = defineEmits(['close'])
 </script>
@@ -30,13 +39,36 @@ const emit = defineEmits(['close'])
 
       <section class="modal-card-body">
         <p>
-          A browser version of the railroad board game
-          <a :href="BOARD_GAME_URL" target="_blank" rel="noopener">Empire Builder</a>, played on
-          real American terrain.
+          A pick-up-and-deliver railroad game played on real maps of the US. Lay track across real
+          terrain, carry goods between real towns, and race your rivals to build the richest
+          railroad.
+        </p>
+        <p class="mt-2">
+          <strong>Roaring Steel is in Beta.</strong> Things will change, and a game saved in one
+          version may not load in the next.
         </p>
         <p class="is-size-7 has-text-grey mt-2">
           Version {{ version }} ·
           <a :href="REPOSITORY_URL" target="_blank" rel="noopener">Source code on GitHub</a>
+          (<a :href="LICENSE_URL" target="_blank" rel="noopener">MIT License</a>)
+        </p>
+
+        <h3 class="title is-6 mt-5 mb-2">Feedback</h3>
+        <p>
+          Found a bug, or have an idea?
+          <a :href="ISSUES_URL" target="_blank" rel="noopener">Open an issue on GitHub</a>.
+        </p>
+
+        <h3 class="title is-6 mt-5 mb-2">Privacy</h3>
+        <p>
+          Roaring Steel has no accounts and collects nothing about you. Your saved games and
+          settings stay in this browser.
+        </p>
+        <p class="mt-2">
+          To set up a board, the game downloads public data from the Census Bureau and the U.S.
+          Geological Survey, prebuilt boards from boards.roaringsteel.com, and the map's pictures
+          from Mapbox. Like any website, those servers see your browser's IP address when it asks
+          them for something.
         </p>
 
         <div v-for="group in CREDIT_GROUPS" :key="group.title" class="mt-5">

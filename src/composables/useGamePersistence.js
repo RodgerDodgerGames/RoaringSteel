@@ -37,6 +37,7 @@ import { useTrainsStore } from '@/stores/trains'
 import { useHistoryStore } from '@/stores/history'
 import { useTrainStopStore } from '@/stores/trainStop'
 import { useRunListStore } from '@/stores/runList'
+import { ref } from 'vue'
 import { turnAfter } from '@/composables/turnOrder'
 import { packGrid, unpackGrid } from '@/composables/map/cellGrid'
 import { addAutoSave, getAutoSave, getAutoSaves as readAutoSaves, plain } from './database'
@@ -51,6 +52,15 @@ import { debug } from '@/composables/debug'
 // Only saves of this version are loaded.
 const SAVE_VERSION = '5.0.0'
 
+/**
+ * What a player is told when a save is from another version of the game
+ * (see `validateSaveData`), in place of the plain "failed to load": during
+ * Beta, an update that changes saves leaves the older ones behind (#202).
+ */
+export const OTHER_VERSION_MESSAGE =
+  "This game was saved by another version of Roaring Steel, which this one can't load. " +
+  'While the game is in Beta, an update may leave older saves behind. Sorry!'
+
 export function useGamePersistence() {
   const gameStore = useGameStore()
   const playerStore = usePlayerStore()
@@ -64,6 +74,13 @@ export function useGamePersistence() {
   const historyStore = useHistoryStore()
   const trainStopStore = useTrainStopStore()
   const runListStore = useRunListStore()
+
+  /**
+   * What the player should be told about the last load that failed, when
+   * there's more to say than that it failed (a save from another version);
+   * null otherwise. Set by each load, for the Load dialog to show.
+   */
+  const loadProblem = ref(null)
 
   /**
    * Serializes the current game state into a JSON-safe object.
@@ -136,11 +153,13 @@ export function useGamePersistence() {
    * @returns {Promise<boolean>} True if successful
    */
   async function deserializeGameState(data) {
+    loadProblem.value = null
     try {
       // Validate before deserializing
       const validation = validateSaveData(data)
       if (!validation.valid) {
         console.error('Invalid save data:', validation.errors)
+        if (validation.otherVersion) loadProblem.value = OTHER_VERSION_MESSAGE
         return false
       }
 
@@ -274,6 +293,7 @@ export function useGamePersistence() {
    *
    * @param {Object} data - Save data to validate
    * @returns {Object} {valid: boolean, errors: Array, warnings: Array,
+   *   otherVersion: whether another version of the game saved it,
    *   grid: the save's own grid, unpacked, or null if it holds none}
    */
   function validateSaveData(data) {
@@ -281,10 +301,17 @@ export function useGamePersistence() {
     const warnings = []
 
     if (!data || typeof data !== 'object') {
-      return { valid: false, errors: ['Save data must be an object'], warnings, grid: null }
+      return {
+        valid: false,
+        errors: ['Save data must be an object'],
+        warnings,
+        otherVersion: false,
+        grid: null
+      }
     }
 
-    if (data.version !== SAVE_VERSION) {
+    const otherVersion = data.version !== SAVE_VERSION
+    if (otherVersion) {
       errors.push(
         `Saved by another version of the game (${data.version ?? 'none'}); only ${SAVE_VERSION} saves load`
       )
@@ -318,6 +345,7 @@ export function useGamePersistence() {
       valid: errors.length === 0,
       errors,
       warnings,
+      otherVersion,
       grid
     }
   }
@@ -493,6 +521,7 @@ export function useGamePersistence() {
   }
 
   return {
+    loadProblem,
     serializeGameState,
     deserializeGameState,
     validateSaveData,

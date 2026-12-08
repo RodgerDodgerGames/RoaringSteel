@@ -35,7 +35,7 @@ import GridProgressModal from '@/components/setup/GridProgressModal.vue'
 const emit = defineEmits(['close', 'game-loaded'])
 
 // Get persistence functionality from game persistence composable
-const { getAutoSaves, loadAutoSave, importFromFile } = useGamePersistence()
+const { getAutoSaves, loadAutoSave, importFromFile, loadProblem } = useGamePersistence()
 const gridStore = useGridStore()
 const boardsStore = useBoardsStore()
 
@@ -94,7 +94,8 @@ async function handleLoadAutoSave(id) {
     emit('game-loaded')
   } else if (!gridStore.error) {
     loadingId.value = null
-    errorMessage.value = 'Failed to load save. The save file may be corrupted.'
+    // A save from another version says so (see `loadProblem`)
+    errorMessage.value = loadProblem.value ?? 'Failed to load save. The save file may be corrupted.'
   }
 }
 
@@ -132,7 +133,8 @@ async function handleFileUpload(event) {
   if (success) {
     emit('game-loaded')
   } else {
-    errorMessage.value = 'Failed to load file. Please check that it is a valid save file.'
+    errorMessage.value =
+      loadProblem.value ?? 'Failed to load file. Please check that it is a valid save file.'
   }
 
   // Reset file input to allow uploading the same file again if needed

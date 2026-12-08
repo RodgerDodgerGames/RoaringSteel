@@ -203,6 +203,36 @@ function getMapUrl({ west, south, east, north, width, height }, year) {
 }
 
 /**
+ * Every year of land cover the server has maps for, from its description
+ * (see `landCoverYears`). A new game asks for it to pick its year (see
+ * `landCoverYearFor`), and the board builder's monthly check asks for it to
+ * see whether a new year is out (see scripts/boards/sources.mjs). It is
+ * tried a few times when the server fails (see `fetchWithRetries`).
+ *
+ * @returns {Promise<Array<number>>} The years, in the order listed
+ * @throws {RequestError} When the server answers with a failure
+ * @throws {Error} When the server cannot be reached or lists no years
+ */
+export async function fetchLandCoverYears() {
+  const params = new URLSearchParams({
+    SERVICE: 'WMS',
+    VERSION: '1.3.0',
+    REQUEST: 'GetCapabilities'
+  })
+  const response = await fetchWithRetries(`${landCoverApiUrl}?${params.toString()}`, {
+    timeoutMs: gridApiConfig.landCoverYearsTimeoutMs
+  })
+  if (!response.ok) {
+    throw new RequestError(`Land cover server answered ${response.status}`, response.status)
+  }
+  const years = landCoverYears(await response.text())
+  if (years.length === 0) {
+    throw new Error('Land cover server lists no years')
+  }
+  return years
+}
+
+/**
  * Composable for the land cover download.
  * @returns {{landCoverYearFor: Function, planLandCover: Function}}
  */
@@ -211,8 +241,7 @@ export function useLandCoverAPI() {
    * The year of land cover a game gets when it asks for a given year: that
    * year if the server has it, otherwise the closest one it does. A year it
    * lacks would come back as an error in place of every picture, so the
-   * server's list of years is checked first. Every new game needs it, so it
-   * is tried a few times when the server fails (see `fetchWithRetries`).
+   * server's list of years is checked first.
    *
    * @param {number} year - The year wanted (the data window's middle year)
    * @returns {Promise<number>} The year to draw
@@ -220,22 +249,7 @@ export function useLandCoverAPI() {
    * @throws {Error} When the server cannot be reached or lists no years
    */
   async function landCoverYearFor(year) {
-    const params = new URLSearchParams({
-      SERVICE: 'WMS',
-      VERSION: '1.3.0',
-      REQUEST: 'GetCapabilities'
-    })
-    const response = await fetchWithRetries(`${landCoverApiUrl}?${params.toString()}`, {
-      timeoutMs: gridApiConfig.landCoverYearsTimeoutMs
-    })
-    if (!response.ok) {
-      throw new RequestError(`Land cover server answered ${response.status}`, response.status)
-    }
-    const served = nearestYear(landCoverYears(await response.text()), year)
-    if (served == null) {
-      throw new Error('Land cover server lists no years')
-    }
-    return served
+    return nearestYear(await fetchLandCoverYears(), year)
   }
 
   /**

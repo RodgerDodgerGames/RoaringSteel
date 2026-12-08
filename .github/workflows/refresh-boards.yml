@@ -1,0 +1,320 @@
+name: Refresh boards
+
+# Keeps the prebuilt boards up to date with the government's data (#199;
+# see "Refreshing the boards" in README.md).
+#
+# Each run looks up the newest data (a few dozen small requests) and
+# rebuilds the boards only if there is newer than they were built from, or
+# some board isn't built yet. The rebuild reuses the downloads saved from
+# earlier runs and fetches only what's new, so a board whose data hasn't
+# changed comes out the same file and nothing about it is published again.
+#
+# Storage is Cloudflare R2, through its S3-compatible API with the AWS
+# command line (already on GitHub's runners):
+#   roaring-steel-boards        board files and manifests, public at
+#                               https://boards.roaringsteel.com
+#   roaring-steel-board-copies  the saved downloads, private
+#
+# Boards are built for each board build version the code is at: main's (the
+# live site) and dev's (the preview), once if they're the same. Each version
+# has its own manifest, so the live site and the preview never play each
+# other's boards.
+
+on:
+  # 09:17 UTC on the 3rd of every month. Off the hour, when GitHub's
+  # scheduler is busiest and may skip a run.
+  schedule:
+    - cron: '17 9 3 * *'
+
+  # A change to the board build version: build that version's boards from
+  # the saved downloads, so they're ready (on dev) before the release that
+  # needs them reaches the live site. The site builds boards live meanwhile.
+  push:
+    branches: [main, dev]
+    paths:
+      - src/composables/setup/boardFile.js
+
+  # By hand: gh workflow run refresh-boards.yml [-f ref=dev] [-f force=true] ...
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch whose code to build with (blank for main and dev)
+        type: string
+        default: ''
+      force:
+        description: Rebuild even if there's no new data
+        type: boolean
+        default: false
+      accept_changes:
+        description: Accept boards whose counts moved, after a change to how boards are built
+        type: boolean
+        default: false
+      since:
+        description: Carry on a refresh begun at this time (set by the workflow itself)
+        type: string
+        default: ''
+      part:
+        description: Which part of a long refresh this is (set by the workflow itself)
+        type: number
+        default: 1
+
+permissions:
+  contents: read
+
+# One refresh at a time; a run started meanwhile waits its turn. GitHub
+# keeps only one run waiting in a group, though, and a newer one cancels it,
+# so each later part of a long refresh (see "Carry on") has a group of its
+# own: no run started meanwhile can cancel it. It's started only once its
+# part before has finished building.
+concurrency:
+  group: ${{ inputs.since && format('refresh-boards-{0}-{1}', inputs.ref, inputs.since) || 'refresh-boards' }}
+  cancel-in-progress: false
+
+jobs:
+  # Which code to build with: one target for each board build version on
+  # the branches asked for
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.targets.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find each branch's board build version
+        id: targets
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_INPUT: ${{ inputs.ref }}
+        run: |
+          if [ "$EVENT" = push ]; then refs="$GITHUB_REF_NAME"
+          elif [ -n "$REF_INPUT" ]; then refs="$REF_INPUT"
+          else refs="dev main"; fi
+
+          targets='[]'
+          for ref in $refs; do
+            if ! git fetch --quiet --depth 1 origin "$ref"; then
+              echo "::warning::There's no branch named $ref"
+              continue
+            fi
+            # A branch from before the board builder has nothing to build
+            # with, and one from before the game played prebuilt boards (no
+            # board build version) has no use for them
+            if ! git cat-file -e FETCH_HEAD:scripts/build-boards.mjs 2>/dev/null; then
+              echo "$ref has no board builder yet, so it's skipped"
+              continue
+            fi
+            version=$(git show FETCH_HEAD:src/composables/setup/boardFile.js |
+              sed -n 's/^export const BOARD_BUILD_VERSION = \([0-9][0-9]*\).*/\1/p')
+            if [ -z "$version" ]; then
+              echo "$ref doesn't play prebuilt boards yet, so it's skipped"
+              continue
+            fi
+            # Each version once. dev comes first, so a version both branches
+            # are at is built with dev's code; the version promises the same
+            # boards either way.
+            targets=$(jq -c --arg ref "$ref" --arg sha "$(git rev-parse FETCH_HEAD)" \
+              --argjson version "$version" \
+              'if any(.[]; .version == $version) then .
+               else . + [{ref: $ref, sha: $sha, version: $version}] end' <<<"$targets")
+          done
+          echo "Targets: $targets"
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+
+  refresh:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    runs-on: ubuntu-latest
+    # GitHub stops a job at six hours; the build stops starting boards well
+    # before that (see "Build the boards")
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      issues: write # to say what changed, or what went wrong
+      actions: write # to start the next part of a long refresh
+    strategy:
+      # One at a time, to keep the load on the government's servers light
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    env:
+      REF: ${{ matrix.target.ref }}
+      VERSION: ${{ matrix.target.version }}
+      BOARDS_BUCKET: roaring-steel-boards
+      COPIES_BUCKET: roaring-steel-board-copies
+      # The AWS command line, pointed at R2
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      AWS_DEFAULT_REGION: auto
+      # R2 needn't be sent the checksums newer AWS command lines add to
+      # every upload; asked for only when an operation requires them
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      FORCE: ${{ inputs.force }}
+      ACCEPT_CHANGES: ${{ inputs.accept_changes }}
+      SINCE: ${{ inputs.since }}
+      PART: ${{ inputs.part || 1 }}
+    steps:
+      # Until the owner sets R2 up (README.md), there's nowhere to keep the
+      # boards, so the run says so and stops rather than failing each month
+      - name: Check R2 is set up
+        id: r2
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "R2 isn't set up yet (see \"Refreshing the boards\" in README.md), so there's nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.r2.outputs.ready == 'true'
+        with:
+          ref: ${{ matrix.target.sha }}
+
+      - uses: actions/setup-node@v4
+        if: steps.r2.outputs.ready == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install
+        if: steps.r2.outputs.ready == 'true'
+        run: npm ci
+
+      # Every version's manifest: the builder compares each board with its
+      # last build, in an earlier version's manifest if this one has none
+      - name: Fetch the manifests
+        if: steps.r2.outputs.ready == 'true'
+        run: |
+          mkdir -p board-build
+          aws s3 cp "s3://$BOARDS_BUCKET/" board-build/ --recursive \
+            --exclude '*' --include 'manifest-v*.json' --only-show-errors
+
+      - name: Look for new data
+        id: check
+        if: steps.r2.outputs.ready == 'true'
+        run: |
+          npm run build-boards -- --check
+          if [ "$(jq -r .needed board-build/check.json)" = true ] || [ "$FORCE" = true ] || [ -n "$SINCE" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Build version $VERSION ($REF): every board is built from the newest data, so nothing was rebuilt." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Fetch the saved downloads
+        if: steps.check.outputs.build == 'true'
+        run: |
+          aws configure set default.s3.max_concurrent_requests 32
+          aws s3 sync "s3://$COPIES_BUCKET/" board-build/copies/ --only-show-errors
+
+      # Stops starting boards 4 hours into the job, leaving time to publish
+      # what it built and save its downloads (on the first refresh, a great
+      # many); the rest are built in the next part (see "Carry on")
+      - name: Build the boards
+        id: build
+        if: steps.check.outputs.build == 'true'
+        env:
+          STARTED: ${{ steps.r2.outputs.started }}
+        run: |
+          # At least a few minutes, so a slow start still builds a board or
+          # two and hands the rest on, rather than failing
+          minutes=$(( 240 - ($(date +%s) - STARTED) / 60 ))
+          if [ "$minutes" -lt 5 ]; then minutes=5; fi
+          args=(--reuse --pause 5 --stop-after "$minutes")
+          if [ "$ACCEPT_CHANGES" = true ]; then args+=(--accept-changes); fi
+          if [ -n "$SINCE" ]; then args+=(--since "$SINCE"); fi
+          status=0
+          npm run build-boards -- "${args[@]}" || status=$?
+          # 1 means some boards failed their checks, which the issue reports;
+          # anything else means the run itself broke (see build-boards.mjs)
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          if ! jq -e '.finished == true' board-build/report.json >/dev/null; then
+            echo "::error::The build ended without finishing its report"
+            exit 1
+          fi
+
+      # Board files first, so a manifest never lists a file that isn't there
+      # yet. A file's name is its contents' hash, so one already there is the
+      # same file, and is left alone.
+      - name: Publish the boards
+        if: steps.build.outcome == 'success'
+        run: |
+          aws s3 sync board-build/boards/ "s3://$BOARDS_BUCKET/boards/" --size-only \
+            --content-type application/json --content-encoding gzip \
+            --cache-control 'public, max-age=31536000, immutable' --only-show-errors
+          aws s3 cp "board-build/manifest-v$VERSION.json" "s3://$BOARDS_BUCKET/manifest-v$VERSION.json" \
+            --content-type application/json --cache-control no-cache --only-show-errors
+
+      # Even after a failure: what was downloaded needn't be downloaded again
+      - name: Save the downloads
+        if: always() && steps.build.outcome != 'skipped'
+        run: |
+          aws s3 sync board-build/copies/ "s3://$COPIES_BUCKET/" --size-only --only-show-errors
+
+      - name: Keep the report
+        if: always() && steps.check.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: board-report-v${{ matrix.target.version }}
+          path: |
+            board-build/check.json
+            board-build/report.json
+            board-build/summary.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Say what changed
+        if: steps.build.outcome == 'success'
+        run: |
+          title=$(jq -r .title board-build/summary.json)
+          if [ "$PART" -gt 1 ]; then title="$title, part $PART"; fi
+          {
+            echo "Built with \`$REF\`'s code."
+            echo
+            jq -r .body board-build/summary.json
+            if jq -e '[.boards[] | select(.passed | not)] | length > 0' board-build/report.json >/dev/null; then
+              echo
+              echo "If the counts moved on purpose (after a change to how boards are built), run it again accepting them:"
+              echo
+              echo "\`\`\`sh"
+              echo "gh workflow run refresh-boards.yml -f ref=$REF -f force=true -f accept_changes=true"
+              echo "\`\`\`"
+            fi
+            echo
+            echo "[The run]($RUN_URL)"
+          } > issue.md
+          cat issue.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(jq -r .worthAnIssue board-build/summary.json)" = true ]; then
+            gh issue create --title "$title" --body-file issue.md
+          fi
+
+      # The build reached its time limit with boards left: start the next
+      # part, carrying on the same refresh. Each part rebuilds the boards it
+      # reaches and saves their downloads, so each gets further; the cap is
+      # only a guard against a loop.
+      - name: Carry on in another run
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          if [ "$(jq -r '.stopped // false' board-build/report.json)" != true ]; then exit 0; fi
+          next=$((PART + 1))
+          if [ "$next" -gt 8 ]; then
+            echo "::error::The refresh is still unfinished after $PART parts; start it again by hand"
+            exit 1
+          fi
+          gh workflow run refresh-boards.yml --ref "$GITHUB_REF_NAME" \
+            -f ref="$REF" -f since="$(jq -r .since board-build/report.json)" -f part="$next" \
+            -f force=true -f accept_changes="${ACCEPT_CHANGES:-false}"
+          echo "Started part $next to build the rest." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Say the run failed
+        if: failure()
+        run: |
+          gh issue create --title "Board refresh run failed (build version $VERSION)" \
+            --body "The refresh with \`$REF\`'s code stopped with an error, so nothing more was published. See [the run]($RUN_URL)."

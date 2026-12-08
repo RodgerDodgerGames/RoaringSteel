@@ -39,6 +39,7 @@ import {
   landCoverClass,
   landCoverImages,
   landCoverYears,
+  fetchLandCoverYears,
   nearestYear,
   useLandCoverAPI
 } from '@/composables/setup/useLandCoverAPI'
@@ -357,6 +358,28 @@ describe('nearestYear', () => {
 
   it('should be null for no years', () => {
     expect(nearestYear([], 2023)).toBeNull()
+  })
+})
+
+describe('fetchLandCoverYears', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('should give every year the server lists', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => capabilitiesWith([2019, 2020, 2021])
+    })
+
+    await expect(fetchLandCoverYears()).resolves.toEqual([2019, 2020, 2021])
+  })
+
+  it('should fail when the server lists no years', async () => {
+    mockFetch.mockResolvedValue({ ok: true, status: 200, text: async () => '<WMS/>' })
+
+    await expect(fetchLandCoverYears()).rejects.toThrow('lists no years')
   })
 })
 

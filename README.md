@@ -124,6 +124,92 @@ BOARDS_DIR=../roaring-steel-dev/board-build npm run dev  # another checkout's bo
 open "http://localhost:5173/?liveboards"                 # every board built live
 ```
 
+### Refreshing the boards
+
+A GitHub Action (`.github/workflows/refresh-boards.yml`) keeps the published
+boards up to date. On the 3rd of every month it looks up the newest data (each
+state's newest full year of QWI jobs data, the newest ACS 5-year release, and
+the Annual NLCD years) and rebuilds the boards only if there is newer data than they
+were built from, or some board isn't built yet:
+
+```sh
+npm run build-boards -- --check   # the same check, locally; writes board-build/check.json
+```
+
+A rebuild reuses the downloads saved by earlier runs and fetches only what's
+new. A board whose data hasn't changed comes out the same file, so only the
+boards that changed are published. The Action opens an issue saying what
+changed and why, or which boards failed their checks (each keeps its previous
+file). A run that changes nothing opens no issue. The data the boards came from is
+recorded in the manifest once every board has been rebuilt and passed.
+
+It builds for each board build version the code is at: `dev`'s (the preview)
+and `main`'s (the live site), once if they're the same. It also runs when a push
+changes `src/composables/setup/boardFile.js`, so raising the version on `dev`
+builds that version's boards before the release reaches the live site. Until
+they're built, the site builds boards live.
+
+A refresh too long for one six-hour job (the first, which downloads
+everything) stops starting boards after four hours, publishes what it built,
+and starts the next part itself.
+
+Where things are kept, in Cloudflare R2:
+
+| Bucket | Holds | Public |
+|---|---|---|
+| `roaring-steel-boards` | board files (gzipped, cached forever) and `manifest-v<version>.json` (never cached) | yes, at https://boards.roaringsteel.com |
+| `roaring-steel-board-copies` | `board-build/copies/`, the saved downloads | no |
+
+By hand:
+
+```sh
+gh workflow run refresh-boards.yml                               # check main and dev now
+gh workflow run refresh-boards.yml -f ref=dev -f force=true      # rebuild dev's boards even with no new data
+gh workflow run refresh-boards.yml -f ref=dev -f force=true -f accept_changes=true  # after a deliberate change
+gh run watch                                                     # follow the run
+```
+
+GitHub pauses scheduled workflows in a repository with no commits for 60
+days, and emails the owner. To turn it back on:
+`gh workflow enable refresh-boards.yml`.
+
+#### One-time R2 setup
+
+Done once, by the repository owner, after turning R2 on for the account:
+
+1. Make the buckets, put the boards on their subdomain, and let the sites
+   read them (CORS rules in `scripts/boards/r2-cors.json`). The zone ID is
+   on the roaringsteel.com overview page.
+
+   ```sh
+   npx wrangler login
+   npx wrangler r2 bucket create roaring-steel-boards
+   npx wrangler r2 bucket create roaring-steel-board-copies
+   npx wrangler r2 bucket domain add roaring-steel-boards --domain boards.roaringsteel.com --zone-id <zone id> --min-tls 1.2
+   npx wrangler r2 bucket cors set roaring-steel-boards --file scripts/boards/r2-cors.json
+   ```
+
+2. Create an R2 API token with Object Read & Write, limited to those two
+   buckets (Wrangler can't make one), and store its access key ID and secret
+   in GitHub. The Action also uses `CLOUDFLARE_ACCOUNT_ID`, stored for
+   deploying.
+
+   ```sh
+   gh secret set R2_ACCESS_KEY_ID
+   gh secret set R2_SECRET_ACCESS_KEY
+   ```
+
+3. Start the first refresh. It builds every board live, in a few parts over
+   several hours:
+
+   ```sh
+   gh workflow run refresh-boards.yml -f ref=dev
+   ```
+
+Until the secrets are set, each run says R2 isn't set up and stops. R2's free
+tier holds 10 GB. The saved downloads are most of it, so check their size after
+the first refresh: `npx wrangler r2 bucket info roaring-steel-board-copies`.
+
 ## Credits
 
 The game's About dialog lists every credit; the list lives in `src/config/credits.js`.

@@ -24,9 +24,28 @@
  *   for the code still at those versions.
  * - `report.json`: what this run did to each board it built, and why any
  *   failed.
+ * - `summary.json`: the report in words, as the title and body of the
+ *   GitHub issue the monthly refresh opens (see `refreshSummary`).
+ * - `check.json`, from a check alone (`checkBoards`): whether the boards
+ *   need rebuilding, and why.
  *
  * The manifest and the report are written again after every board, so a
  * run stopped partway keeps the boards it finished.
+ *
+ * The monthly refresh (#199, .github/workflows/refresh-boards.yml) first
+ * checks whether the government has published newer data than the boards
+ * were built from (see sources.mjs), and rebuilds every board only if so.
+ * A run that builds every board looks the newest data up as it starts,
+ * and records it in the manifest (`sources`) once every board is rebuilt
+ * and passes, for the next check to compare with. A board whose data
+ * hasn't changed comes out the same file, so a refresh publishes only the
+ * boards that did change.
+ *
+ * A refresh too long for one go (the first, which downloads everything)
+ * runs in parts: each stops starting boards after a time limit, and the
+ * next carries on, skipping the boards rebuilt since the refresh began
+ * (`since`). The manifest keeps the data the first part looked up
+ * (`pending`) until the last part records it.
  *
  * Each board's counts are compared with its last build (see
  * `changeProblems` in checks.mjs): the one in this version's manifest, or,
@@ -42,7 +61,13 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { boardKey, boardGroupings, boardsFor, lower48Outlines } from '@/composables/setup/boards'
+import {
+  boardKey,
+  boardGroupings,
+  boardStates,
+  boardsFor,
+  lower48Outlines
+} from '@/composables/setup/boards'
 import {
   BOARD_BUILD_VERSION,
   decodeBoardFile,
@@ -58,6 +83,7 @@ import {
   requestProblems,
   townProblems
 } from './checks.mjs'
+import { fetchSources, refreshCheck } from './sources.mjs'
 
 /**
  * Every board the Area Select screen offers, each once: the same states
@@ -180,6 +206,180 @@ function pause(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/** Every state's outline, from the game's us-states.geojson */
+async function stateFeatures(publicDir) {
+  const geojson = await readFile(join(publicDir, 'data/us-states.geojson'), 'utf8')
+  return JSON.parse(geojson).features
+}
+
+/** Each board's key and name, as the check lists them */
+function boardList(boards) {
+  return boards.map((board) => ({ key: boardKey(board), name: board.properties.NAME }))
+}
+
+/** Every state on any of the boards, by FIPS code */
+function statesOf(boards) {
+  return [...new Set(boards.flatMap((board) => boardStates(board)))]
+}
+
+/**
+ * Whether a board was rebuilt at or after a time: its manifest entry's
+ * build time. ISO times in UTC sort as text.
+ * @param {Object|undefined} entry - The board's manifest entry
+ * @param {string} since - An ISO time
+ * @returns {boolean} True if it was
+ */
+export function rebuiltSince(entry, since) {
+  return entry?.builtAt != null && entry.builtAt >= since
+}
+
+/** A board's counts, as the refresh's issue shows them */
+function countsOf(stats) {
+  return stats ? { towns: stats.towns, industries: stats.industries, cells: stats.cells } : null
+}
+
+/**
+ * Looks up the newest data and decides whether the boards need rebuilding
+ * (see `refreshCheck` in sources.mjs), without building anything. Writes
+ * what it found to `check.json`, for the monthly refresh to read.
+ * @param {Object} options
+ * @param {string} options.outDir - Where the manifests are, and where to
+ *   write
+ * @param {string} options.publicDir - The game's public/ folder
+ * @returns {Promise<Object>} What `check.json` holds: the build version,
+ *   when it checked, whether to rebuild and why, and the newest sources
+ * @throws {Error} When a lookup fails
+ */
+export async function checkBoards({ outDir, publicDir }) {
+  const boards = everyBoard(await stateFeatures(publicDir))
+  const manifest = await readJson(join(outDir, manifestName(BOARD_BUILD_VERSION)), { boards: {} })
+  const sources = await fetchSources(statesOf(boards))
+  const decision = refreshCheck({
+    manifest,
+    boards: boardList(boards),
+    sources,
+    buildVersion: BOARD_BUILD_VERSION
+  })
+  const check = {
+    buildVersion: BOARD_BUILD_VERSION,
+    checkedAt: new Date().toISOString(),
+    ...decision,
+    sources
+  }
+  await mkdir(outDir, { recursive: true })
+  await writeFile(join(outDir, 'check.json'), JSON.stringify(check, null, 2))
+  console.log(
+    decision.needed
+      ? `The boards need rebuilding:\n  ${decision.reasons.join('\n  ')}`
+      : 'The boards are up to date with the newest data.'
+  )
+  return check
+}
+
+/** "1 board", "2 boards" */
+function boardCount(count) {
+  return `${count} board${count === 1 ? '' : 's'}`
+}
+
+/**
+ * One count for the issue's table: "26", or "26 → 28" when it moved.
+ * @param {Object} board - The board's report entry
+ * @param {string} name - Which count: "towns", "industries" or "cells"
+ * @returns {string} The count
+ */
+function countCell({ stats, previousStats }, name) {
+  const was = previousStats?.[name]
+  return was == null || was === stats[name] ? `${stats[name]}` : `${was} → ${stats[name]}`
+}
+
+/**
+ * A run's report in words: the title and body of the GitHub issue the
+ * monthly refresh opens, saying why it rebuilt, which boards changed and
+ * how, which are new at this build version, which failed and why, and
+ * whether the data they come from is now recorded. Only a run that changed,
+ * added or failed a board is worth an issue;
+ * one that rebuilt everything the same says so only in the run's log.
+ * @param {Object} report - The run's report (see `buildBoards`)
+ * @param {number} buildVersion - The build version it built
+ * @returns {{title: string, body: string, worthAnIssue: boolean}} The issue
+ */
+export function refreshSummary(report, buildVersion) {
+  const passed = report.boards.filter(({ passed }) => passed)
+  const changed = passed.filter((board) => board.changed)
+  const added = passed.filter((board) => board.isNew)
+  const failed = report.boards.filter(({ passed }) => !passed)
+  const version = `build version ${buildVersion}`
+  let title
+  if (failed.length > 0) title = `Board refresh: ${boardCount(failed.length)} failed (${version})`
+  else if (added.length > 0 && changed.length === 0) {
+    title = `Board refresh: ${boardCount(added.length)} built at ${version}`
+  } else title = `Board refresh: ${boardCount(changed.length)} changed (${version})`
+
+  const lines = []
+  if (report.reasons?.length > 0) {
+    lines.push('## Why', '', ...report.reasons.map((reason) => `- ${reason}`), '')
+  }
+  if (report.since && report.since !== report.startedAt) {
+    lines.push(
+      `This run carried on a refresh begun ${report.since}, skipping the boards rebuilt since then.`,
+      ''
+    )
+  }
+  /** A table of boards, with their counts against their last build */
+  const table = (heading, boards) =>
+    boards.length === 0
+      ? []
+      : [
+          heading,
+          '',
+          '| Board | Towns | Industries | Cells | File |',
+          '|---|---|---|---|---|',
+          ...boards.map(
+            (board) =>
+              `| ${board.name} | ${countCell(board, 'towns')} | ${countCell(board, 'industries')} | ` +
+              `${countCell(board, 'cells')} | ${board.file} |`
+          ),
+          ''
+        ]
+  lines.push(...table('## Changed', changed))
+  // Counts against the earlier version's build, where there was one
+  lines.push(...table(`## New at ${version}`, added))
+  const unchanged = passed.length - changed.length - added.length
+  if (unchanged > 0) lines.push(`${boardCount(unchanged)} rebuilt with no change.`, '')
+  if (failed.length > 0) {
+    lines.push(
+      '## Failed',
+      '',
+      "Each keeps its previous file. (The full problems are in the run's report.)",
+      '',
+      ...failed.flatMap(({ name, problems }) => [
+        `- **${name}**`,
+        ...problems.map((problem) => `  - ${problem.split('\n')[0]}`)
+      ]),
+      ''
+    )
+  }
+  if (report.stopped) {
+    lines.push(
+      '## Stopped',
+      '',
+      `The run reached its time limit with ${boardCount(report.remaining.length)} left ` +
+        `(${report.remaining.join(', ')}), which the next run builds.`,
+      ''
+    )
+  }
+  lines.push(
+    report.sourcesRecorded
+      ? 'The data these boards come from is recorded, so the next check rebuilds only when there is newer.'
+      : "The data these boards come from isn't recorded, as not every board was rebuilt and passed, so the next check rebuilds them all again."
+  )
+  return {
+    title,
+    body: lines.join('\n'),
+    worthAnIssue: changed.length > 0 || added.length > 0 || failed.length > 0
+  }
+}
+
 /**
  * Builds the boards, and writes those that pass with the manifest and the
  * report (see the module's notes).
@@ -194,6 +394,11 @@ function pause(ms) {
  *   are built, which moves the counts on purpose
  * @param {function(): Map} options.takeOutcomes - From the network: how the
  *   requests since the last call ended (see network.mjs)
+ * @param {string|null} [options.since] - When the refresh this run carries
+ *   on began (an ISO time): boards rebuilt since then are skipped. Null for
+ *   a run of its own.
+ * @param {number} [options.stopAfterMs] - How long to go on starting
+ *   boards; once it's up, the run stops and lists the boards left
  * @returns {Promise<boolean>} True if every board built passed
  */
 export async function buildBoards({
@@ -202,10 +407,13 @@ export async function buildBoards({
   only,
   pauseMs,
   acceptChanges,
-  takeOutcomes
+  takeOutcomes,
+  since = null,
+  stopAfterMs = Infinity
 }) {
-  const { features } = JSON.parse(await readFile(join(publicDir, 'data/us-states.geojson'), 'utf8'))
-  const boards = pickBoards(everyBoard(features), only)
+  const runStarted = Date.now()
+  const allBoards = everyBoard(await stateFeatures(publicDir))
+  const boards = pickBoards(allBoards, only)
   const boardsDir = join(outDir, 'boards')
   await mkdir(boardsDir, { recursive: true })
 
@@ -213,7 +421,47 @@ export async function buildBoards({
   const manifest = await readJson(manifestPath, { boards: {} })
   // What each board is compared with when this version has no build of it yet
   const earlier = await earlierManifest(outDir, BOARD_BUILD_VERSION)
-  const report = { startedAt: new Date().toISOString(), acceptChanges, boards: [] }
+  const startedAt = new Date(runStarted).toISOString()
+  const report = {
+    startedAt,
+    since: since ?? startedAt,
+    acceptChanges,
+    reasons: [],
+    boards: []
+  }
+
+  // A run of every board looks up the newest data first, to record once
+  // every board is rebuilt from it (see the module's notes). A run of a few
+  // boards can't vouch for the rest, so it records nothing.
+  let sources = null
+  if (only.length === 0) {
+    let newest = null
+    try {
+      newest = await fetchSources(statesOf(allBoards))
+      report.reasons = refreshCheck({
+        manifest,
+        boards: boardList(allBoards),
+        sources: newest,
+        buildVersion: BOARD_BUILD_VERSION
+      }).reasons
+    } catch (e) {
+      console.warn(`Couldn't look up the newest data, so this run won't record it: ${e.message}`)
+      report.reasons = [`The newest data couldn't be looked up (${e.message})`]
+    }
+    // A refresh in parts records the data its first part looked up, which
+    // the manifest keeps meanwhile (`pending`): the boards built in that part
+    // were built from it. Newer data out since then is left for the next
+    // check to find. A part with no record of the first's data (its lookup
+    // failed) can't vouch for those boards, so records nothing.
+    if (since) {
+      sources = manifest.pending?.since === since ? manifest.pending.sources : null
+    } else {
+      sources = newest
+      if (sources) manifest.pending = { since: report.since, sources }
+    }
+  }
+  /** Whether a board was rebuilt in this refresh, by this run or one before */
+  const isDone = (board) => rebuiltSince(manifest.boards[boardKey(board)], report.since)
 
   /** Writes the manifest and the report as they stand */
   async function save() {
@@ -224,10 +472,25 @@ export async function buildBoards({
     await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2))
   }
 
+  let attempted = 0
   for (const [index, board] of boards.entries()) {
-    if (index > 0) await pause(pauseMs)
     const key = boardKey(board)
     const name = board.properties.NAME
+    if (since && isDone(board)) {
+      console.log(`[${index + 1}/${boards.length}] ${name}: rebuilt earlier in this refresh`)
+      continue
+    }
+    if (Date.now() - runStarted >= stopAfterMs) {
+      report.stopped = true
+      report.remaining = boards
+        .slice(index)
+        .filter((left) => !isDone(left))
+        .map((left) => left.properties.NAME)
+      console.log(`Out of time, with ${boardCount(report.remaining.length)} left.`)
+      break
+    }
+    if (attempted > 0) await pause(pauseMs)
+    attempted++
     const started = Date.now()
     console.log(`[${index + 1}/${boards.length}] ${name} (${key})…`)
 
@@ -259,6 +522,11 @@ export async function buildBoards({
     const { contents } = packed
     const fileName = boardFileName(name, contents)
     await writeFile(join(boardsDir, fileName), contents)
+    // The same data makes the same file, under the same name. A board this
+    // version hasn't built before is new instead: its file differs from the
+    // earlier version's whatever its data, as the file holds the version.
+    const isNew = !manifest.boards[key]
+    const changed = !isNew && lastBuild.file !== `boards/${fileName}`
     manifest.boards[key] = {
       name,
       states: built.file.board.states,
@@ -273,12 +541,32 @@ export async function buildBoards({
     console.log(
       `  ${built.stats.towns} towns, ${built.stats.cells} cells, ${kb} KB, ${requests} requests, ${seconds}s`
     )
-    report.boards.push({ key, name, passed: true, seconds, requests, file: fileName })
+    report.boards.push({
+      key,
+      name,
+      passed: true,
+      seconds,
+      requests,
+      file: fileName,
+      changed,
+      isNew,
+      stats: countsOf(built.stats),
+      previousStats: countsOf(lastBuild?.stats)
+    })
     await save()
   }
 
+  // Every board rebuilt from the newest data and passed: that data is what
+  // the boards now come from
+  if (sources && !report.stopped && allBoards.every(isDone)) {
+    manifest.sources = sources
+    delete manifest.pending
+    report.sourcesRecorded = true
+  }
   report.finished = true
   await save()
+  const summary = refreshSummary(report, BOARD_BUILD_VERSION)
+  await writeFile(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2))
 
   const failed = report.boards.filter(({ passed }) => !passed)
   console.log(

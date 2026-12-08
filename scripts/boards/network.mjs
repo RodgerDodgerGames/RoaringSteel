@@ -29,7 +29,11 @@
  *   gets in.
  * - `reuse`: a copy kept from an earlier run is used where there is one,
  *   and only the rest is fetched. For trying the builder out without asking
- *   the servers again.
+ *   the servers again, and for the monthly refresh, which needs only the
+ *   new data. Two kinds of answer are never reused, as they say what the
+ *   newest data is, which a kept copy may no longer know (see
+ *   `asksWhatsNewest`): a lookup of the newest year, and a "not found",
+ *   which the setup takes to mean a release isn't out yet.
  * - `offline`: copies only. An address with no copy fails.
  *
  * @module scripts/boards/network
@@ -99,6 +103,30 @@ export function copyKey(url) {
   const parsed = new URL(url)
   KEY_PARAMS.forEach((param) => parsed.searchParams.delete(param))
   return parsed.toString()
+}
+
+/**
+ * Whether an address asks what the newest data is, rather than for data:
+ * - the jobs data's year lookup, one state's total employment by quarter
+ *   (see `fetchDataWindow` in dataWindow.js), which the jobs data's own
+ *   requests never ask for by state alone;
+ * - the land cover server's description, which lists its years (see
+ *   `fetchLandCoverYears` in useLandCoverAPI.js).
+ * Their addresses stay the same as the answers change (the year lookup's
+ * changes only with the calendar year), so in `reuse` mode a kept copy
+ * would go on giving last time's newest year, and the refresh would never
+ * see the new data it is looking for.
+ * @param {string} key - The address, as `copyKey` gives it
+ * @returns {boolean} True if it asks what the newest data is
+ */
+export function asksWhatsNewest(key) {
+  const { host, pathname, searchParams } = new URL(key)
+  if (searchParams.get('REQUEST') === 'GetCapabilities') return true
+  return (
+    host === 'api.census.gov' &&
+    pathname.endsWith('/timeseries/qwi/sa') &&
+    (searchParams.get('for') ?? '').startsWith('state:')
+  )
 }
 
 /**
@@ -280,9 +308,13 @@ export function createNetwork({
       if (started === generation) outcomes.set(key, outcome)
     }
     try {
-      const useCopy = mode !== 'live' || fetchedThisRun.has(key)
+      const fetchedNow = fetchedThisRun.has(key)
+      const reusing = mode === 'reuse' && !fetchedNow
+      const useCopy = fetchedNow || mode === 'offline' || (reusing && !asksWhatsNewest(key))
       const copy = useCopy ? await readCopy(key) : null
-      if (copy) {
+      // Reusing, a kept "not found" is asked again: a release that wasn't
+      // out when it was kept may be out now
+      if (copy && !(reusing && copy.status === 404)) {
         note(copy.status)
         return copy
       }

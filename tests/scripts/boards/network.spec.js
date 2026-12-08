@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import {
   MAX_TURN_WAIT_MS,
   USER_AGENT,
+  asksWhatsNewest,
   copyKey,
   createNetwork,
   createPacer,
@@ -29,6 +30,41 @@ describe('copyKey', () => {
     expect(copyKey('https://example.test/tiles/1/2/3?access_token=pk.abc')).toBe(
       'https://example.test/tiles/1/2/3'
     )
+  })
+})
+
+describe('asksWhatsNewest', () => {
+  it("knows the jobs data's year lookup and the land cover server's description", () => {
+    expect(
+      asksWhatsNewest(
+        copyKey(
+          'https://api.census.gov/data/timeseries/qwi/sa?get=Emp&for=state:44&time=from%202020%20to%202026&key=k'
+        )
+      )
+    ).toBe(true)
+    expect(
+      asksWhatsNewest(
+        'https://dmsdata.cr.usgs.gov/geoserver/x/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities'
+      )
+    ).toBe(true)
+  })
+
+  it('takes the data itself for data', () => {
+    // The jobs data, for a state's metro areas
+    expect(
+      asksWhatsNewest(
+        copyKey(
+          'https://api.census.gov/data/timeseries/qwi/sa?get=Emp&for=metropolitan%20statistical%20area/micropolitan%20statistical%20area:*&in=state:44&industry=311'
+        )
+      )
+    ).toBe(false)
+    // A land cover picture
+    expect(
+      asksWhatsNewest('https://dmsdata.cr.usgs.gov/geoserver/x/wms?REQUEST=GetMap&TIME=2023')
+    ).toBe(false)
+    expect(
+      asksWhatsNewest('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/1/2.png')
+    ).toBe(false)
   })
 })
 
@@ -210,6 +246,28 @@ describe('createNetwork', () => {
 
     // Live, the same address is fetched afresh and its copy replaced
     expect(await (await network('live').fetch('https://data.test/ok')).text()).toBe('newer')
+  })
+
+  it('reusing, asks again what the newest data is, and after a "not found"', async () => {
+    const lookup = 'https://api.census.gov/data/timeseries/qwi/sa?get=Emp&for=state%3A44'
+    answers[lookup] = { status: 200, body: 'up to 2025' }
+    const live = network('live')
+    await live.fetch(lookup)
+    await live.fetch('https://data.test/missing')
+    answers[lookup].body = 'up to 2026'
+    answers['https://data.test/missing'] = { status: 200, body: 'out now' }
+
+    const reuse = network('reuse')
+    expect(await (await reuse.fetch(lookup)).text()).toBe('up to 2026')
+    expect(await (await reuse.fetch('https://data.test/missing')).text()).toBe('out now')
+    // Asked once a run, as any other address
+    await reuse.fetch(lookup)
+    expect(realFetch).toHaveBeenCalledTimes(4)
+
+    // Offline, the copies are all there is
+    const offline = network('offline')
+    expect(await (await offline.fetch(lookup)).text()).toBe('up to 2026')
+    expect(realFetch).toHaveBeenCalledTimes(4)
   })
 
   it('notes how each address ended, then forgets', async () => {

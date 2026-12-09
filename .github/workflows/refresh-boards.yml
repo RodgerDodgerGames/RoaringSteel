@@ -159,13 +159,14 @@ jobs:
       SINCE: ${{ inputs.since }}
       PART: ${{ inputs.part || 1 }}
     steps:
-      # Until the owner sets R2 up (README.md), there's nowhere to keep the
-      # boards, so the run says so and stops rather than failing each month
+      # Until the owner makes the R2 buckets and stores the R2 secrets, there's
+      # nowhere to keep the boards, so the run says so and stops rather than
+      # failing each month
       - name: Check R2 is set up
         id: r2
         run: |
           if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "R2 isn't set up yet (see \"Refreshing the boards\" in README.md), so there's nothing to do." >> "$GITHUB_STEP_SUMMARY"
+            echo "R2 isn't set up yet (the R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY secrets are missing), so there's nothing to do." >> "$GITHUB_STEP_SUMMARY"
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"

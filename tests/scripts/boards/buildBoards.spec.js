@@ -11,7 +11,9 @@
  * - a board whose data hasn't changed comes out the same file, and isn't
  *   reported as changed;
  * - a board that failed on its counts alone is marked so, for the issue to
- *   suggest accepting the changes; one whose download failed too isn't.
+ *   suggest accepting the changes; one whose download failed too isn't;
+ * - a board that failed is tried once more at the end of the run, unless
+ *   it failed on its counts alone or there's no time or call for it.
  */
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
@@ -122,6 +124,7 @@ describe('buildBoards, for the monthly refresh', () => {
       pauseMs: 0,
       acceptChanges: false,
       takeOutcomes: () => new Map(),
+      secondPassPauseMs: 0,
       ...options
     })
 
@@ -184,6 +187,59 @@ describe('buildBoards, for the monthly refresh', () => {
       'Land cover request timed out',
       'Towns changed by 40% (5 → 3), more than 25%'
     ])
+  })
+
+  it('tries a failed board again at the end of the run, keeping it if it passes then', async () => {
+    const build = mockBuildBoard.getMockImplementation()
+    let iowaTries = 0
+    mockBuildBoard.mockImplementation(async (board) => {
+      if (board.properties.NAME !== 'Iowa') return build(board)
+      iowaTries++
+      return iowaTries === 1 ? { error: 'The land cover server timed out' } : build(board)
+    })
+
+    expect(await run()).toBe(true)
+
+    expect(iowaTries).toBe(2)
+    const report = await readOut('report.json')
+    const iowa = report.boards.filter(({ name }) => name === 'Iowa')
+    expect(iowa).toHaveLength(1)
+    expect(iowa[0]).toMatchObject({ passed: true, triedAgain: true })
+    // Every board passed in the end, so the data is recorded
+    expect(report.sourcesRecorded).toBe(true)
+    expect((await manifest()).sources).toEqual(SOURCES)
+  })
+
+  it('tries again neither a board that failed on its counts alone, nor any with no second pass', async () => {
+    const build = mockBuildBoard.getMockImplementation()
+    const tries = { Iowa: 0, Ohio: 0 }
+    mockBuildBoard.mockImplementation(async (board) => {
+      const name = board.properties.NAME
+      if (name in tries) tries[name]++
+      return build(board)
+    })
+    expect(await run()).toBe(true)
+    tries.Iowa = 0
+    tries.Ohio = 0
+
+    // Iowa's towns move; Ohio fails outright
+    mockChangeProblems.mockImplementation((stats) =>
+      stats.name === 'Iowa' ? ['Towns changed by 40% (5 → 3), more than 25%'] : []
+    )
+    mockBuildBoard.mockImplementation(async (board) => {
+      const name = board.properties.NAME
+      if (name in tries) tries[name]++
+      if (name === 'Ohio') return { error: 'The Census Bureau is down' }
+      const built = await build(board)
+      return { ...built, stats: { ...built.stats, name } }
+    })
+    expect(await run()).toBe(false)
+    expect(tries).toEqual({ Iowa: 1, Ohio: 2 })
+
+    // No second pass at all (an offline run)
+    tries.Ohio = 0
+    expect(await run({ secondPassPauseMs: null })).toBe(false)
+    expect(tries.Ohio).toBe(1)
   })
 
   it('stops starting boards when its time is up, listing those left', async () => {

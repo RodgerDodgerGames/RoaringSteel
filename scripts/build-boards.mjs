@@ -22,7 +22,7 @@
  * - `--offline`: use saved copies only; a download with none fails its board
  *   (for rebuilding every board after a change to how boards are built)
  * - `--pause <seconds>`: the pause between boards (default 20), on top of
- *   the gaps between requests (see scripts/boards/network.mjs)
+ *   the network's patience with each server (see scripts/boards/network.mjs)
  * - `--accept-changes`: don't compare each board with its previous build.
  *   For the run after a deliberate change to how boards are built (towns
  *   spaced further apart, say), which moves the counts on purpose and would
@@ -41,12 +41,15 @@
  * loads the builder through it, so the game's modules load just as they do
  * for the site (its "@/" imports, its .env key for the Census Bureau). Two
  * things a browser would provide are stood in for: `fetch` (scripts/boards/
- * network.mjs), and IndexedDB (fake-indexeddb, kept in memory). One module
- * is swapped: the one that decodes images with the browser's canvas, for
- * scripts/boards/imagePixels.mjs.
+ * network.mjs), and IndexedDB (fake-indexeddb, kept in memory). Two modules
+ * are swapped: the one that decodes images with the browser's canvas, for
+ * scripts/boards/imagePixels.mjs, and the game's request helpers, whose
+ * time limits and tries again the network takes over, for
+ * scripts/boards/requests.mjs.
  *
- * A full run asks the servers for a lot, so it is paced, and takes a few
- * hours. Its downloads are saved in board-build/copies/.
+ * A full run asks the servers for a lot, so it is patient with them (see
+ * network.mjs), and takes a few hours. Its downloads are saved in
+ * board-build/copies/.
  */
 
 import { parseArgs } from 'node:util'
@@ -112,9 +115,19 @@ const mode = values.offline ? 'offline' : values.reuse ? 'reuse' : 'live'
 const network = createNetwork({ publicDir, copiesDir: join(outDir, 'copies'), mode })
 globalThis.fetch = network.fetch
 
-/** The game's image decoder, and the builder's stand-in for it */
-const BROWSER_IMAGE_PIXELS = join(root, 'src/composables/setup/imagePixels.js')
-const NODE_IMAGE_PIXELS = join(root, 'scripts/boards/imagePixels.mjs')
+/**
+ * The game's modules the builder puts its own in place of: the image
+ * decoder, which needs a browser, and the request helpers, whose time
+ * limits and tries again the builder leaves to its network (see
+ * requests.mjs).
+ */
+const STAND_INS = new Map([
+  [
+    join(root, 'src/composables/setup/imagePixels.js'),
+    join(root, 'scripts/boards/imagePixels.mjs')
+  ],
+  [join(root, 'src/composables/utils.js'), join(root, 'scripts/boards/requests.mjs')]
+])
 
 const vite = await createServer({
   root,
@@ -123,13 +136,16 @@ const vite = await createServer({
   server: { middlewareMode: true, hmr: false, ws: false },
   plugins: [
     {
-      name: 'board-builder-image-pixels',
+      name: 'board-builder-stand-ins',
       enforce: 'pre',
-      // Wherever the game imports its image decoder from, it gets this one
+      // Wherever the game imports one of those modules from, it gets the
+      // builder's, except the stand-in itself, which passes the rest of the
+      // game's on
       async resolveId(source, importer, options) {
-        if (!source.includes('imagePixels')) return null
+        if (!/imagePixels|utils/.test(source)) return null
         const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
-        return resolved?.id === BROWSER_IMAGE_PIXELS ? NODE_IMAGE_PIXELS : null
+        const standIn = STAND_INS.get(resolved?.id)
+        return standIn && standIn !== importer ? standIn : null
       }
     }
   ]
@@ -141,7 +157,9 @@ const vite = await createServer({
 // tell a broken run from failed boards, which it reports
 let exitCode
 try {
-  const { buildBoards, checkBoards } = await vite.ssrLoadModule('/scripts/boards/main.mjs')
+  const { buildBoards, checkBoards, SECOND_PASS_PAUSE_MS } = await vite.ssrLoadModule(
+    '/scripts/boards/main.mjs'
+  )
   if (values.check) {
     await checkBoards({ outDir, publicDir })
     exitCode = 0
@@ -155,7 +173,10 @@ try {
       acceptChanges: values['accept-changes'],
       takeOutcomes: network.takeOutcomes,
       since,
-      stopAfterMs: stopAfterMinutes * 60 * 1000
+      stopAfterMs: stopAfterMinutes * 60 * 1000,
+      // Offline, a board can't fail for a server's bad moment, so there's
+      // nothing to wait out
+      secondPassPauseMs: mode === 'offline' ? null : SECOND_PASS_PAUSE_MS
     })
     exitCode = passed ? 0 : 1
   }

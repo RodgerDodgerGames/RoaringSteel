@@ -235,9 +235,12 @@ jobs:
           aws configure set default.s3.max_concurrent_requests 32
           aws s3 sync "s3://$COPIES_BUCKET/" board-build/copies/ --only-show-errors
 
-      # Stops starting boards 4 hours into the job, leaving time to publish
+      # Stops starting boards 3½ hours into the job, leaving time to publish
       # what it built and save its downloads (on the first refresh, a great
-      # many); the rest are built in the next part (see "Carry on")
+      # many); the rest are built in the next part (see "Carry on"). The
+      # margin covers a board started just before then that meets a
+      # struggling server, which it may wait out for half an hour (see
+      # scripts/boards/network.mjs).
       - name: Build the boards
         id: build
         if: steps.check.outputs.build == 'true'
@@ -246,9 +249,11 @@ jobs:
         run: |
           # At least a few minutes, so a slow start still builds a board or
           # two and hands the rest on, rather than failing
-          minutes=$(( 240 - ($(date +%s) - STARTED) / 60 ))
+          minutes=$(( 210 - ($(date +%s) - STARTED) / 60 ))
           if [ "$minutes" -lt 5 ]; then minutes=5; fi
-          args=(--reuse --pause 5 --stop-after "$minutes")
+          # A pause of half a minute between boards: the refresh has no
+          # deadline, so it goes easy on the government's servers (#213)
+          args=(--reuse --pause 30 --stop-after "$minutes")
           if [ "$ACCEPT_CHANGES" = true ]; then args+=(--accept-changes); fi
           if [ -n "$SINCE" ]; then args+=(--since "$SINCE"); fi
           status=0

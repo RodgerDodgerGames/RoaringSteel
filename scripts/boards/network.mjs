@@ -11,11 +11,18 @@
  *   government's servers for anything. A copy is kept of every answer
  *   that isn't a failure (see `isFailure`), a "not found" included, so a
  *   rebuild from the copies gets the answers the setup got.
- * - **Paces each server**, leaving a gap between the requests it starts to
- *   the same host (see `HOST_GAPS_MS`), with a pause between boards on top
- *   (see main.mjs). The game's own setup asks a few at a time; for one
- *   player that is nothing, but the builder sets up dozens of boards in a
- *   row, so it keeps its pace light.
+ * - **Is patient with each server** (#213). The game's own setup asks a
+ *   few at a time, gives each request 10 to 30 seconds and soon asks again;
+ *   for one player that is nothing, but the builder sets up dozens of boards
+ *   in a row, and a refresh has no deadline. So it asks the government's
+ *   servers one request at a time, with a gap between them (see `HOSTS`),
+ *   gives each try two minutes (`TRY_TIMEOUT_MS`), and when a server
+ *   struggles (a try times out, fails or is told to wait) leaves it alone
+ *   for a while before asking again, longer each time (`BACK_OFF_MS`). A
+ *   board gives up after half an hour lost to struggling servers
+ *   (`BOARD_PATIENCE_MS`). The builder swaps the game's own time limits and
+ *   tries again out for its own (see requests.mjs), leaving all of it to
+ *   this; there's a pause between boards on top (see main.mjs).
  * - **Says who it is**: an honest User-Agent naming the game and its code.
  * - **Serves the game's own files** (the water data, the list of industries)
  *   from public/, as the site would at "/data/…".
@@ -48,32 +55,54 @@ export const USER_AGENT =
   'RoaringSteelBoardBuilder/1.0 (+https://github.com/RodgerDodgerGames/RoaringSteel)'
 
 /**
- * The least time between two requests started to one host, in ms. The
- * government's servers get the most room; the AWS elevation tiles, a
- * static bucket built for heavy use, the least. A host not listed gets
- * `DEFAULT_HOST_GAP_MS`.
+ * How the builder asks each host: the least time between two requests it
+ * starts there (`gapMs`), and how many may be under way at once
+ * (`inFlight`). The government's servers (the Census Bureau's data and
+ * TIGERweb, and the USGS land cover server) get one at a time; the AWS
+ * elevation tiles, a static bucket built for heavy use, the game's own six
+ * at a time. A host not listed gets `DEFAULT_HOST`.
  *
- * The wait for a turn counts against the game's own time limit for the
- * request (15 to 30 seconds), so no request waits longer than
- * `MAX_TURN_WAIT_MS` for its turn (see `createPacer`). The setup mostly asks
- * a few at a time (at most four land cover pictures at once, so the last
- * waits about 3 seconds), but now and then it asks for dozens at once.
+ * The setup often asks for many at once (four land cover pictures, dozens
+ * of Census lookups); the rest wait their turn here. No time limit of the
+ * game's runs meanwhile (see requests.mjs), so a request can wait as long
+ * as it takes.
  */
-export const HOST_GAPS_MS = {
-  'api.census.gov': 500,
-  'tigerweb.geo.census.gov': 500,
-  'dmsdata.cr.usgs.gov': 1000,
-  's3.amazonaws.com': 100
+export const HOSTS = {
+  'api.census.gov': { gapMs: 500, inFlight: 1 },
+  'tigerweb.geo.census.gov': { gapMs: 500, inFlight: 1 },
+  'dmsdata.cr.usgs.gov': { gapMs: 1000, inFlight: 1 },
+  's3.amazonaws.com': { gapMs: 100, inFlight: 6 }
 }
 
-/** The gap for a host not in `HOST_GAPS_MS` */
-export const DEFAULT_HOST_GAP_MS = 500
+/** How a host not in `HOSTS` is asked: as gently as a government server */
+export const DEFAULT_HOST = { gapMs: 500, inFlight: 1 }
 
 /**
- * The longest a request waits for its turn, in ms: well under the game's
- * shortest time limit for a request, the Census Bureau's 15 seconds.
+ * How long one try at a request may take, answer and all, in ms. Far more
+ * than any answer takes when a server is well (the slowest, a land cover
+ * picture, about a second): a server that is merely slow gets to finish
+ * rather than be asked again, as a request given up on is likely still
+ * worked on at the other end.
  */
-export const MAX_TURN_WAIT_MS = 10000
+export const TRY_TIMEOUT_MS = 2 * 60 * 1000
+
+/**
+ * How long to leave a struggling host alone before asking it anything more,
+ * in ms, after one failed try, then two in a row, three, and four or more
+ * (see `createGate`). A server that asks for longer (a Retry-After header)
+ * gets that instead.
+ */
+export const BACK_OFF_MS = [30, 60, 120, 300].map((seconds) => seconds * 1000)
+
+/**
+ * How much time a board may lose to struggling servers before it gives up,
+ * in ms: the tries that failed, and the waits after them. Once it's spent,
+ * the request that failed last fails the board, and the board's requests
+ * after it fail at once, without asking. A board failed so is tried again
+ * at the end of the run (see `buildBoards` in main.mjs), and if it fails
+ * again keeps its previous file until the next refresh.
+ */
+export const BOARD_PATIENCE_MS = 30 * 60 * 1000
 
 /**
  * The query parameters that carry a key, left out of the address a copy is
@@ -149,28 +178,98 @@ export function isFailure(outcome) {
   return typeof outcome !== 'number' || outcome >= 500 || outcome === 408 || outcome === 429
 }
 
+/** The real clock: the time, and a wait */
+const REAL_CLOCK = {
+  now: Date.now,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 /**
- * Hands out turns to start a request, per host, at least the host's gap
- * apart, but never more than `MAX_TURN_WAIT_MS` away. When the setup asks a
- * host for so many at once that the queue would run past that, the rest
- * start at the limit together, as a browser would send them: better a
- * burst than a request timed out before it was ever sent, which would
- * fail its board.
- * @param {function(string): number} gapFor - The gap for a host, in ms
- * @param {function(): number} [now] - The time, in ms (for tests)
- * @returns {function(string): number} Takes a turn for a host, and returns
- *   how long to wait for it, in ms
+ * Hands out turns to ask each host, and keeps track of how it's coping:
+ * - at most the host's `inFlight` requests under way at once; the rest
+ *   wait their turn, first come first served;
+ * - each started at least the host's `gapMs` after the one before;
+ * - after a failed try, nothing more started there until a back-off has
+ *   passed: the next of `backOffMs` for each failure in a row, the last
+ *   over and over, or longer if the server asked. Each success steps back
+ *   down one, so a host that has recovered is soon asked at its usual pace,
+ *   and one that is still unsteady isn't rushed.
+ *
+ * The caller reports how each try went before giving up its place, so the
+ * next request in line waits out a back-off its try brought on.
+ *
+ * @param {function(string): {gapMs: number, inFlight: number}} settingsFor -
+ *   How to ask a host (see `HOSTS`)
+ * @param {number[]} backOffMs - The back-offs after one failure in a row,
+ *   two, and so on (see `BACK_OFF_MS`)
+ * @param {{now: function(): number, sleep: function(number): Promise}} [clock] -
+ *   The time and a wait, in ms (for tests)
+ * @returns {{take: function(string): Promise, release: function(string),
+ *   succeeded: function(string), failed: function(string, number=): number}}
+ *   `take` waits for a turn at a host; `release` gives up the place once
+ *   the try is over; `succeeded` and `failed` report how it went, `failed`
+ *   returning the back-off it set
  */
-export function createPacer(gapFor, now = Date.now) {
-  /** The next free turn for each host */
-  const nextTurn = new Map()
-  return (host) => {
-    const time = now()
-    const next = nextTurn.get(host) ?? 0
-    const turn = Math.min(Math.max(time, next), time + MAX_TURN_WAIT_MS)
-    nextTurn.set(host, Math.max(next, turn + gapFor(host)))
-    return turn - time
+export function createGate(settingsFor, backOffMs, clock = REAL_CLOCK) {
+  /** Each host's places taken, requests waiting, next start and failures in a row */
+  const hosts = new Map()
+  function hostState(host) {
+    let state = hosts.get(host)
+    if (!state) {
+      state = { busy: 0, waiting: [], nextStart: 0, failures: 0 }
+      hosts.set(host, state)
+    }
+    return state
   }
+
+  async function take(host) {
+    const state = hostState(host)
+    if (state.busy < settingsFor(host).inFlight) state.busy++
+    // Handed the place by `release` when one is given up
+    else await new Promise((resolve) => state.waiting.push(resolve))
+    const startAt = Math.max(clock.now(), state.nextStart)
+    state.nextStart = startAt + settingsFor(host).gapMs
+    const wait = startAt - clock.now()
+    if (wait > 0) await clock.sleep(wait)
+  }
+
+  function release(host) {
+    const state = hostState(host)
+    const next = state.waiting.shift()
+    // The place passes straight on, so no newcomer can take it first
+    if (next) next()
+    else state.busy--
+  }
+
+  function succeeded(host) {
+    const state = hostState(host)
+    state.failures = Math.max(0, state.failures - 1)
+  }
+
+  function failed(host, retryAfterMs = 0) {
+    const state = hostState(host)
+    const backOff = Math.max(backOffMs[state.failures], retryAfterMs)
+    state.failures = Math.min(state.failures + 1, backOffMs.length - 1)
+    state.nextStart = Math.max(state.nextStart, clock.now() + backOff)
+    return backOff
+  }
+
+  return { take, release, succeeded, failed }
+}
+
+/**
+ * How long a server asks to be left alone, from its Retry-After header:
+ * a number of seconds, or a time.
+ * @param {string|null} value - The header
+ * @param {number} now - The time, in ms
+ * @returns {number} The wait, in ms; 0 if it asks none (or makes no sense)
+ */
+export function retryAfterMs(value, now) {
+  if (!value) return 0
+  const seconds = Number(value)
+  if (Number.isFinite(seconds)) return Math.max(0, seconds * 1000)
+  const at = Date.parse(value)
+  return Number.isNaN(at) ? 0 : Math.max(0, at - now)
 }
 
 /**
@@ -201,29 +300,46 @@ export function outcomeOf(status, body) {
  * @param {string} options.copiesDir - Where the downloads' copies are kept
  * @param {'live'|'reuse'|'offline'} [options.mode] - See the module's notes
  * @param {Function} [options.realFetch] - The real `fetch`
- * @param {function(string): number} [options.gapFor] - The gap between
- *   requests to a host, in ms (see `HOST_GAPS_MS`)
+ * @param {function(string): {gapMs: number, inFlight: number}} [options.settingsFor] -
+ *   How to ask a host (see `HOSTS`)
+ * @param {number} [options.tryTimeoutMs] - See `TRY_TIMEOUT_MS`
+ * @param {number[]} [options.backOffMs] - See `BACK_OFF_MS`
+ * @param {number} [options.patienceMs] - See `BOARD_PATIENCE_MS`
+ * @param {{now: function(): number, sleep: function(number): Promise}} [options.clock] -
+ *   The time and a wait, in ms (for tests)
+ * @param {function(string)} [options.log] - Where to say a server is
+ *   struggling and the builder is waiting it out
  * @returns {{fetch: Function, takeOutcomes: function(): Map<string, number|string>}}
  *   `fetch`, to put in place of the real one; `takeOutcomes`, how each
  *   address asked for since the last call ended (its last try's outcome, by
- *   `copyKey`), which it then forgets. A request started before that call
- *   and ending after it (one a board that failed early left behind) is
- *   counted against neither, so it can't fail the next board.
+ *   `copyKey`), which it then forgets, starting the next board's patience
+ *   afresh. A request started before that call (one a board that failed
+ *   early left behind) is counted against neither board, so it can't fail
+ *   the next, and isn't tried again.
  */
 export function createNetwork({
   publicDir,
   copiesDir,
   mode = 'live',
   realFetch = fetch,
-  gapFor = (host) => HOST_GAPS_MS[host] ?? DEFAULT_HOST_GAP_MS
+  settingsFor = (host) => HOSTS[host] ?? DEFAULT_HOST,
+  tryTimeoutMs = TRY_TIMEOUT_MS,
+  backOffMs = BACK_OFF_MS,
+  patienceMs = BOARD_PATIENCE_MS,
+  clock = REAL_CLOCK,
+  log = console.log
 }) {
-  const pace = createPacer(gapFor)
+  const gate = createGate(settingsFor, backOffMs, clock)
   /** The addresses fetched afresh this run, whose copies are now current */
   const fetchedThisRun = new Set()
   /** How each address asked for ended, since the last `takeOutcomes` */
   let outcomes = new Map()
   /** How many times `takeOutcomes` has been called: which board is building */
   let generation = 0
+  /** Time the board building lost to struggling servers, in ms */
+  let timeLost = 0
+  /** Whether that board has spent its patience, and asks nothing more */
+  let gaveUp = false
 
   /** Where an address's copy is kept: its body, and what it was */
   function copyPaths(key) {
@@ -267,33 +383,107 @@ export function createNetwork({
   }
 
   /**
-   * Fetches an address from its server, pacing it, and keeps a copy unless
-   * it failed.
-   * @returns {Promise<{response: Response, outcome: number|string}>}
+   * One try at an address, answer and all, under `tryTimeoutMs`.
+   * @returns {Promise<{status: number, statusText: string, headers: Object,
+   *   body: Buffer|null, retryAfter: string|null}>} The answer, read
+   * @throws {Error} When it got no answer, in time or at all
    */
-  async function fetchAfresh(url, key, init) {
-    const wait = pace(new URL(url).host)
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
-    const response = await realFetch(url, {
-      ...init,
-      headers: { ...init?.headers, 'User-Agent': USER_AGENT }
-    })
-    const body = NO_BODY_STATUSES.has(response.status)
-      ? null
-      : Buffer.from(await response.arrayBuffer())
-    const headers = { 'content-type': response.headers.get('content-type') ?? '' }
-    const outcome = outcomeOf(response.status, body)
-    if (!isFailure(outcome)) {
-      await writeCopy(key, response.status, headers, body ?? Buffer.alloc(0))
-      fetchedThisRun.add(key)
-    }
-    return {
-      response: new Response(body, {
+  async function tryOnce(url, init) {
+    const controller = new AbortController()
+    // A caller's own cancel still cancels
+    init?.signal?.addEventListener('abort', () => controller.abort(), { once: true })
+    const timer = setTimeout(() => controller.abort(), tryTimeoutMs)
+    try {
+      const response = await realFetch(url, {
+        ...init,
+        signal: controller.signal,
+        headers: { ...init?.headers, 'User-Agent': USER_AGENT }
+      })
+      const body = NO_BODY_STATUSES.has(response.status)
+        ? null
+        : Buffer.from(await response.arrayBuffer())
+      return {
         status: response.status,
         statusText: response.statusText,
-        headers
-      }),
-      outcome
+        headers: { 'content-type': response.headers.get('content-type') ?? '' },
+        body,
+        retryAfter: response.headers.get('retry-after')
+      }
+    } catch (e) {
+      // Cut off by the time limit, not by the caller: say so, rather than
+      // the bare "This operation was aborted"
+      if (controller.signal.aborted && !init?.signal?.aborted) {
+        throw new Error(`No answer within ${tryTimeoutMs / 1000} seconds`, { cause: e })
+      }
+      throw e
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
+   * Fetches an address from its server, patiently (see the module's
+   * notes), and keeps a copy unless it failed: tries it, and while it
+   * fails, leaves its host alone a while (see `createGate`) and tries
+   * again, until the board's patience is spent.
+   * @param {number} started - The board it was asked for (see `generation`)
+   * @returns {Promise<{response: Response, outcome: number|string}>} The
+   *   last try's answer, and how it ended
+   * @throws {Error} When the last try got no answer, the board has already
+   *   given up, or the board it was asked for is over
+   */
+  async function fetchAfresh(url, key, init, started) {
+    const host = new URL(url).host
+    for (;;) {
+      if (started !== generation) throw new Error('Not asked: the board it was for is over')
+      if (gaveUp) throw new Error('Not asked: its board gave up on struggling servers')
+      await gate.take(host)
+      // Its board may have ended, or given up, while it waited its turn
+      if (started !== generation || gaveUp) {
+        gate.release(host)
+        continue
+      }
+      const triedAt = clock.now()
+      let answer = null
+      let outcome
+      try {
+        answer = await tryOnce(url, init)
+        outcome = outcomeOf(answer.status, answer.body)
+      } catch (e) {
+        outcome = e
+      }
+      const failed = outcome instanceof Error || isFailure(outcome)
+      // Reported before the place is given up, so the next in line waits
+      // out the back-off this try brought on
+      const backOff = failed
+        ? gate.failed(host, retryAfterMs(answer?.retryAfter, clock.now()))
+        : (gate.succeeded(host), 0)
+      gate.release(host)
+
+      if (!failed) {
+        await writeCopy(key, answer.status, answer.headers, answer.body ?? Buffer.alloc(0))
+        fetchedThisRun.add(key)
+      }
+      // A caller's own cancel, or the last try the board's patience allows
+      if (failed && !init?.signal?.aborted && started === generation) {
+        timeLost += clock.now() - triedAt + backOff
+        gaveUp = timeLost >= patienceMs
+        if (!gaveUp) {
+          const why = outcome instanceof Error ? outcome.message : outcome
+          log(`  ${host}: ${why}; asking again in ${Math.round(backOff / 1000)}s`)
+          continue
+        }
+        log(`  ${host}: ${outcome instanceof Error ? outcome.message : outcome}; giving up`)
+      }
+      if (outcome instanceof Error) throw outcome
+      return {
+        response: new Response(answer.body, {
+          status: answer.status,
+          statusText: answer.statusText,
+          headers: answer.headers
+        }),
+        outcome
+      }
     }
   }
 
@@ -319,7 +509,7 @@ export function createNetwork({
         return copy
       }
       if (mode === 'offline') throw new Error(`No saved copy of ${key}`)
-      const { response, outcome } = await fetchAfresh(url, key, init)
+      const { response, outcome } = await fetchAfresh(url, key, init, started)
       note(outcome)
       return response
     } catch (e) {
@@ -332,6 +522,8 @@ export function createNetwork({
     const taken = outcomes
     outcomes = new Map()
     generation++
+    timeLost = 0
+    gaveUp = false
     return taken
   }
 

@@ -184,6 +184,16 @@ describe('refreshSummary', () => {
     expect(summary.body).toContain("isn't recorded")
   })
 
+  it('says which boards were tried again after failing at first, and how they did', () => {
+    const again = { ...passed('Iowa', false), triedAgain: true }
+    const stillFailing = { name: 'Texas', passed: false, problems: ['No answer'], triedAgain: true }
+    const summary = refreshSummary(report([again, stillFailing, passed('Ohio', false)]), 3)
+
+    expect(summary.body).toContain(
+      'Tried again after a pause, having failed at first: Iowa (passed), Texas (failed again).'
+    )
+  })
+
   it("isn't worth an issue when every board came out the same", () => {
     const summary = refreshSummary(report([passed('Iowa', false)], { sourcesRecorded: true }), 3)
 

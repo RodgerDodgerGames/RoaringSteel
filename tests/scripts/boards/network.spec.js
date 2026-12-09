@@ -140,8 +140,14 @@ describe('createGate', () => {
   })
 
   it('backs a failing host off longer each time, and steps back down after a success', async () => {
-    const { failed, succeeded } = gate(fakeClock())
-    expect([1, 2, 3, 4, 5].map(() => failed('down.test'))).toEqual([
+    const clock = fakeClock()
+    const { failed, succeeded } = gate(clock)
+    /** A failure once the last back-off is over */
+    const failLater = (host) => {
+      clock.time += 10 * MINUTE
+      return failed(host)
+    }
+    expect([1, 2, 3, 4, 5].map(() => failLater('down.test'))).toEqual([
       30 * SECOND,
       MINUTE,
       2 * MINUTE,
@@ -149,12 +155,12 @@ describe('createGate', () => {
       5 * MINUTE
     ])
     succeeded('down.test')
-    expect(failed('down.test')).toBe(2 * MINUTE)
+    expect(failLater('down.test')).toBe(2 * MINUTE)
     // Each host on its own
     expect(failed('other.test')).toBe(30 * SECOND)
   })
 
-  it('makes the next request wait out a back-off, or longer if the server asked', async () => {
+  it('makes the next request wait out a back-off, or longer if the server asked, within reason', async () => {
     const clock = fakeClock()
     const { take, release, failed } = gate(clock)
     await take('busy.test')
@@ -163,6 +169,51 @@ describe('createGate', () => {
 
     await take('busy.test')
     expect(clock.now()).toBe(90 * SECOND)
+    // Two hours asked for is five minutes given: the board's patience decides
+    expect(failed('busy.test', 2 * 60 * MINUTE)).toBe(5 * MINUTE)
+  })
+
+  it('counts tries that fail together as one bad patch', async () => {
+    const clock = fakeClock()
+    const { failed, failingSince } = gate(clock, 6)
+    // Six tries started together at 0, failing one after another
+    clock.time = 2 * MINUTE
+    const backOffs = [1, 2, 3, 4, 5, 6].map(() => failed('tiles.test', 0, 0))
+    expect(backOffs).toEqual(Array(6).fill(30 * SECOND))
+    expect(failingSince('tiles.test')).toBe(2 * MINUTE)
+    // A try started after them climbs the ladder
+    expect(failed('tiles.test', 0, clock.now() + 1)).toBe(MINUTE)
+  })
+
+  it('holds back a request already on its way to start when a back-off is set', async () => {
+    const clock = fakeClock()
+    const { take, failed } = gate(clock, 2)
+    await take('wide.test')
+    // The second is spaced half a second on; while it waits, the first fails
+    const sleep = clock.sleep
+    clock.sleep = async (ms) => {
+      clock.sleep = sleep
+      await sleep(ms)
+      failed('wide.test')
+    }
+    await take('wide.test')
+    expect(clock.now()).toBe(500 + 30 * SECOND)
+  })
+
+  it('gives a place straight back for a request no longer wanted', async () => {
+    const clock = fakeClock()
+    const { take, release, failed } = gate(clock)
+    await take('down.test')
+    let wanted = true
+    const waiting = take('down.test', () => wanted)
+    failed('down.test')
+    wanted = false
+    release('down.test')
+
+    expect(await waiting).toBe(false)
+    // No back-off waited out for it, and the place is free
+    expect(clock.slept).toEqual([])
+    expect(await take('down.test')).toBe(true)
   })
 })
 
@@ -402,7 +453,7 @@ describe('createNetwork', () => {
     expect(takeOutcomes()).toEqual(
       new Map([
         ['https://data.test/broken', 500],
-        ['https://data.test/ok', 'Not asked: its board gave up on struggling servers']
+        ['https://data.test/ok', 'Not asked: its board gave up on a struggling server']
       ])
     )
 

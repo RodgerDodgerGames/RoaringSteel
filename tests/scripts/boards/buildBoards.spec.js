@@ -189,14 +189,19 @@ describe('buildBoards, for the monthly refresh', () => {
     ])
   })
 
-  it('tries a failed board again at the end of the run, keeping it if it passes then', async () => {
+  it('tries a board whose request failed again at the end of the run, keeping it if it passes then', async () => {
     const build = mockBuildBoard.getMockImplementation()
     let iowaTries = 0
+    let building = null
     mockBuildBoard.mockImplementation(async (board) => {
-      if (board.properties.NAME !== 'Iowa') return build(board)
-      iowaTries++
-      return iowaTries === 1 ? { error: 'The land cover server timed out' } : build(board)
+      building = board.properties.NAME
+      if (building === 'Iowa') iowaTries++
+      return build(board)
     })
+    // Iowa's land cover times out the first time only
+    mockRequestProblems.mockImplementation(() =>
+      building === 'Iowa' && iowaTries === 1 ? ['Land cover: No answer within 120 seconds'] : []
+    )
 
     expect(await run()).toBe(true)
 
@@ -210,31 +215,27 @@ describe('buildBoards, for the monthly refresh', () => {
     expect((await manifest()).sources).toEqual(SOURCES)
   })
 
-  it('tries again neither a board that failed on its counts alone, nor any with no second pass', async () => {
-    const build = mockBuildBoard.getMockImplementation()
-    const tries = { Iowa: 0, Ohio: 0 }
-    mockBuildBoard.mockImplementation(async (board) => {
-      const name = board.properties.NAME
-      if (name in tries) tries[name]++
-      return build(board)
-    })
+  it('tries again no board that failed otherwise, nor any with no second pass', async () => {
     expect(await run()).toBe(true)
-    tries.Iowa = 0
-    tries.Ohio = 0
 
-    // Iowa's towns move; Ohio fails outright
+    const build = mockBuildBoard.getMockImplementation()
+    const tries = { Iowa: 0, Ohio: 0, Texas: 0 }
+    let building = null
+    mockBuildBoard.mockImplementation(async (board) => {
+      building = board.properties.NAME
+      if (building in tries) tries[building]++
+      // Texas meets a fault in the code
+      if (building === 'Texas') return { error: 'The build stopped: TypeError' }
+      const built = await build(board)
+      return { ...built, stats: { ...built.stats, name: building } }
+    })
+    // Iowa's towns move; Ohio's Census request fails
     mockChangeProblems.mockImplementation((stats) =>
       stats.name === 'Iowa' ? ['Towns changed by 40% (5 → 3), more than 25%'] : []
     )
-    mockBuildBoard.mockImplementation(async (board) => {
-      const name = board.properties.NAME
-      if (name in tries) tries[name]++
-      if (name === 'Ohio') return { error: 'The Census Bureau is down' }
-      const built = await build(board)
-      return { ...built, stats: { ...built.stats, name } }
-    })
+    mockRequestProblems.mockImplementation(() => (building === 'Ohio' ? ['Census: Error 503'] : []))
     expect(await run()).toBe(false)
-    expect(tries).toEqual({ Iowa: 1, Ohio: 2 })
+    expect(tries).toEqual({ Iowa: 1, Ohio: 2, Texas: 1 })
 
     // No second pass at all (an offline run)
     tries.Ohio = 0

@@ -53,9 +53,9 @@
  * on the first run after the version is raised, the one in the newest
  * earlier manifest.
  *
- * A board that fails is tried once more at the end of the run, after a
- * pause (`SECOND_PASS_PAUSE_MS`), in case it only caught a server at a bad
- * time.
+ * A board that fails for a failed request is tried once more at the end of
+ * the run, after a pause (`SECOND_PASS_PAUSE_MS`), in case it only caught a
+ * server at a bad time.
  *
  * The run exits with code 1 if any board failed, so a scheduled job knows.
  *
@@ -147,12 +147,13 @@ export function boardFileName(name, contents) {
  * but how far its counts moved from its previous build, which the run
  * checks apart (see `buildBoards`).
  * @param {Object} built - What `buildBoard` returned
- * @param {Map} outcomes - How each request made for it ended
+ * @param {Array<string>} failedRequests - Its requests that failed (see
+ *   `requestProblems` in checks.mjs)
  * @returns {Array<string>} What is wrong; empty if nothing is
  */
-function boardProblems({ file, stats, lostCells }, outcomes) {
+function boardProblems({ file, stats, lostCells }, failedRequests) {
   return [
-    ...requestProblems(outcomes),
+    ...failedRequests,
     ...lostCellProblems(lostCells),
     ...badNumbers(file).map((path) => `Not a number at ${path}`),
     ...gridProblems(file.grid.grid),
@@ -521,9 +522,10 @@ export async function buildBoards({
 
     const lastBuild = manifest.boards[key] ?? earlier.boards?.[key]
     const previous = acceptChanges ? null : (lastBuild?.stats ?? null)
+    const failedRequests = requestProblems(outcomes)
     const ownProblems = built.error
-      ? [built.error, ...requestProblems(outcomes)]
-      : boardProblems(built, outcomes)
+      ? [built.error, ...failedRequests]
+      : boardProblems(built, failedRequests)
     // How far its counts moved from its previous build, kept apart: a board
     // that fails on those alone would pass with them accepted, which is
     // worth saying when they moved on purpose (see `onlyCountsMoved`)
@@ -540,7 +542,19 @@ export async function buildBoards({
       // refresh's issue suggests accepting the changes only for boards like
       // this one.
       const onlyCountsMoved = problems.length === countProblems.length
-      return { key, name, passed: false, seconds, requests, problems, onlyCountsMoved }
+      // A request of its failed: it may only have caught a server at a bad
+      // time, so is worth trying again (see the second pass)
+      const requestsFailed = failedRequests.length > 0
+      return {
+        key,
+        name,
+        passed: false,
+        seconds,
+        requests,
+        problems,
+        onlyCountsMoved,
+        requestsFailed
+      }
     }
 
     const { contents } = packed
@@ -602,12 +616,13 @@ export async function buildBoards({
     await save()
   }
 
-  // The second pass (#213): a board that failed may only have caught a
-  // server at a bad time, so after a pause long enough for it to recover,
-  // each is tried once more, if there's time left. Not one that failed on
-  // its counts alone, which would only fail the same way again; nor in a
-  // run that ran out of time, or one with no servers to recover.
-  const failedFirst = report.boards.filter((entry) => !entry.passed && !entry.onlyCountsMoved)
+  // The second pass (#213): a board whose requests failed may only have
+  // caught a server at a bad time, so after a pause long enough for it to
+  // recover, each is tried once more, if there's time left. Not one that
+  // failed otherwise (on its counts, say, or a fault in the code), which
+  // would only fail the same way again; nor in a run that ran out of time,
+  // or one with no servers to recover.
+  const failedFirst = report.boards.filter((entry) => !entry.passed && entry.requestsFailed)
   const timeForIt = Date.now() + (secondPassPauseMs ?? 0) - runStarted < stopAfterMs
   if (failedFirst.length > 0 && secondPassPauseMs !== null && !report.stopped && timeForIt) {
     const minutes = Math.round(secondPassPauseMs / 60000)

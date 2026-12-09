@@ -19,10 +19,10 @@
  *   gives each try two minutes (`TRY_TIMEOUT_MS`), and when a server
  *   struggles (a try times out, fails or is told to wait) leaves it alone
  *   for a while before asking again, longer each time (`BACK_OFF_MS`). A
- *   board gives up after half an hour lost to struggling servers
- *   (`BOARD_PATIENCE_MS`). The builder swaps the game's own time limits and
- *   tries again out for its own (see requests.mjs), leaving all of it to
- *   this; there's a pause between boards on top (see main.mjs).
+ *   board gives up after half an hour waiting out a struggling server
+ *   (`BOARD_PATIENCE_MS`). The builder swaps the game's own time limits
+ *   and tries again out for its own (see requests.mjs), leaving all of it
+ *   to this; there's a pause between boards on top (see main.mjs).
  * - **Says who it is**: an honest User-Agent naming the game and its code.
  * - **Serves the game's own files** (the water data, the list of industries)
  *   from public/, as the site would at "/data/…".
@@ -90,15 +90,16 @@ export const TRY_TIMEOUT_MS = 2 * 60 * 1000
  * How long to leave a struggling host alone before asking it anything more,
  * in ms, after one failed try, then two in a row, three, and four or more
  * (see `createGate`). A server that asks for longer (a Retry-After header)
- * gets that instead.
+ * gets that instead, up to the last of these.
  */
 export const BACK_OFF_MS = [30, 60, 120, 300].map((seconds) => seconds * 1000)
 
 /**
- * How much time a board may lose to struggling servers before it gives up,
- * in ms: the tries that failed, and the waits after them. Once it's spent,
- * the request that failed last fails the board, and the board's requests
- * after it fail at once, without asking. A board failed so is tried again
+ * How long a board waits out a struggling server before it gives up, in
+ * ms: from the server's first failure in a row (or the board's start, if
+ * later) to when it would next be asked. Once that would pass it, the
+ * request that failed last fails the board, and the board's requests after
+ * it fail at once, without asking. A board failed so is tried again
  * at the end of the run (see `buildBoards` in main.mjs), and if it fails
  * again keeps its previous file until the next refresh.
  */
@@ -191,9 +192,15 @@ const REAL_CLOCK = {
  * - each started at least the host's `gapMs` after the one before;
  * - after a failed try, nothing more started there until a back-off has
  *   passed: the next of `backOffMs` for each failure in a row, the last
- *   over and over, or longer if the server asked. Each success steps back
- *   down one, so a host that has recovered is soon asked at its usual pace,
- *   and one that is still unsteady isn't rushed.
+ *   over and over. A server that asks for longer (Retry-After) gets it, up
+ *   to that last; beyond it, its board's patience decides. Each success
+ *   steps back down one, so a host that has recovered is soon asked at its
+ *   usual pace, and one that is still unsteady isn't rushed.
+ *
+ * Tries under way together that fail together (on a host that allows
+ * several at once) are one bad patch, not several: only the first to fail
+ * climbs the ladder. A try started before the last failure was reported
+ * doesn't climb it again.
  *
  * The caller reports how each try went before giving up its place, so the
  * next request in line waits out a back-off its try brought on.
@@ -204,35 +211,70 @@ const REAL_CLOCK = {
  *   two, and so on (see `BACK_OFF_MS`)
  * @param {{now: function(): number, sleep: function(number): Promise}} [clock] -
  *   The time and a wait, in ms (for tests)
- * @returns {{take: function(string): Promise, release: function(string),
- *   succeeded: function(string), failed: function(string, number=): number}}
- *   `take` waits for a turn at a host; `release` gives up the place once
- *   the try is over; `succeeded` and `failed` report how it went, `failed`
- *   returning the back-off it set
+ * @returns {{take: Function, release: Function, succeeded: Function,
+ *   failed: Function, failingSince: Function}} See each below
  */
 export function createGate(settingsFor, backOffMs, clock = REAL_CLOCK) {
-  /** Each host's places taken, requests waiting, next start and failures in a row */
+  /**
+   * Each host's places taken, requests waiting their turn, next start, end
+   * of its back-off, step on the ladder, when its failures in a row began,
+   * and when the last was reported
+   */
   const hosts = new Map()
   function hostState(host) {
     let state = hosts.get(host)
     if (!state) {
-      state = { busy: 0, waiting: [], nextStart: 0, failures: 0 }
+      state = {
+        busy: 0,
+        waiting: [],
+        nextStart: 0,
+        backOffUntil: 0,
+        failures: 0,
+        failingSince: null,
+        lastFailureAt: -Infinity
+      }
       hosts.set(host, state)
     }
     return state
   }
 
-  async function take(host) {
+  /**
+   * Waits for a turn to start a request to a host: a place among those it
+   * allows at once, then the host's gap after the last start and the end of
+   * any back-off, one set meanwhile included.
+   * @param {string} host - The host
+   * @param {function(): boolean} [wanted] - Whether the request is still
+   *   wanted. Asked on getting a place and again before starting: one no
+   *   longer wanted (its board gave up while it waited) gives its place
+   *   straight back, rather than wait out a back-off for nothing.
+   * @returns {Promise<boolean>} True when it's the request's turn; false
+   *   when it's no longer wanted, and holds no place
+   */
+  async function take(host, wanted = () => true) {
     const state = hostState(host)
     if (state.busy < settingsFor(host).inFlight) state.busy++
     // Handed the place by `release` when one is given up
     else await new Promise((resolve) => state.waiting.push(resolve))
-    const startAt = Math.max(clock.now(), state.nextStart)
+    if (!wanted()) {
+      release(host)
+      return false
+    }
+    const startAt = Math.max(clock.now(), state.nextStart, state.backOffUntil)
     state.nextStart = startAt + settingsFor(host).gapMs
-    const wait = startAt - clock.now()
-    if (wait > 0) await clock.sleep(wait)
+    let wait = startAt - clock.now()
+    while (wait > 0) {
+      await clock.sleep(wait)
+      // A try under way meanwhile may have failed and set a back-off
+      wait = state.backOffUntil - clock.now()
+    }
+    if (!wanted()) {
+      release(host)
+      return false
+    }
+    return true
   }
 
+  /** Gives up a place, once a try is over (and reported) */
   function release(host) {
     const state = hostState(host)
     const next = state.waiting.shift()
@@ -241,20 +283,44 @@ export function createGate(settingsFor, backOffMs, clock = REAL_CLOCK) {
     else state.busy--
   }
 
+  /** Reports a try that succeeded: the host steps back down the ladder */
   function succeeded(host) {
     const state = hostState(host)
     state.failures = Math.max(0, state.failures - 1)
+    state.failingSince = null
   }
 
-  function failed(host, retryAfterMs = 0) {
+  /**
+   * Reports a try that failed, backing the host off.
+   * @param {string} host - The host
+   * @param {number} [retryAfterMs] - How long the server asked to be left
+   *   alone, in ms (see `retryAfterMs`)
+   * @param {number} [triedAt] - When the try started
+   * @returns {number} How long until the host may be asked again, in ms
+   */
+  function failed(host, retryAfterMs = 0, triedAt = clock.now()) {
     const state = hostState(host)
-    const backOff = Math.max(backOffMs[state.failures], retryAfterMs)
-    state.failures = Math.min(state.failures + 1, backOffMs.length - 1)
-    state.nextStart = Math.max(state.nextStart, clock.now() + backOff)
-    return backOff
+    const time = clock.now()
+    state.failingSince ??= time
+    if (triedAt >= state.lastFailureAt) {
+      const longest = backOffMs[backOffMs.length - 1]
+      const backOff = Math.min(Math.max(backOffMs[state.failures], retryAfterMs), longest)
+      state.failures = Math.min(state.failures + 1, backOffMs.length - 1)
+      state.backOffUntil = Math.max(state.backOffUntil, time + backOff)
+    }
+    state.lastFailureAt = time
+    return Math.max(0, state.backOffUntil - time)
   }
 
-  return { take, release, succeeded, failed }
+  /**
+   * When the host's failures in a row began.
+   * @returns {number|null} The time, in ms; null if its last try succeeded
+   */
+  function failingSince(host) {
+    return hostState(host).failingSince
+  }
+
+  return { take, release, succeeded, failed, failingSince }
 }
 
 /**
@@ -336,8 +402,8 @@ export function createNetwork({
   let outcomes = new Map()
   /** How many times `takeOutcomes` has been called: which board is building */
   let generation = 0
-  /** Time the board building lost to struggling servers, in ms */
-  let timeLost = 0
+  /** When the board building started, in ms */
+  let boardStarted = clock.now()
   /** Whether that board has spent its patience, and asks nothing more */
   let gaveUp = false
 
@@ -390,8 +456,6 @@ export function createNetwork({
    */
   async function tryOnce(url, init) {
     const controller = new AbortController()
-    // A caller's own cancel still cancels
-    init?.signal?.addEventListener('abort', () => controller.abort(), { once: true })
     const timer = setTimeout(() => controller.abort(), tryTimeoutMs)
     try {
       const response = await realFetch(url, {
@@ -410,9 +474,9 @@ export function createNetwork({
         retryAfter: response.headers.get('retry-after')
       }
     } catch (e) {
-      // Cut off by the time limit, not by the caller: say so, rather than
-      // the bare "This operation was aborted"
-      if (controller.signal.aborted && !init?.signal?.aborted) {
+      // Cut off by the time limit: say so, rather than the bare "This
+      // operation was aborted"
+      if (controller.signal.aborted) {
         throw new Error(`No answer within ${tryTimeoutMs / 1000} seconds`, { cause: e })
       }
       throw e
@@ -429,19 +493,19 @@ export function createNetwork({
    * @param {number} started - The board it was asked for (see `generation`)
    * @returns {Promise<{response: Response, outcome: number|string}>} The
    *   last try's answer, and how it ended
-   * @throws {Error} When the last try got no answer, the board has already
-   *   given up, or the board it was asked for is over
+   * @throws {Error} When the last try got no answer, or it wasn't asked at
+   *   all: its board gave up, or was over, while it waited its turn
    */
   async function fetchAfresh(url, key, init, started) {
     const host = new URL(url).host
+    const forThisBoard = () => started === generation
     for (;;) {
-      if (started !== generation) throw new Error('Not asked: the board it was for is over')
-      if (gaveUp) throw new Error('Not asked: its board gave up on struggling servers')
-      await gate.take(host)
-      // Its board may have ended, or given up, while it waited its turn
-      if (started !== generation || gaveUp) {
-        gate.release(host)
-        continue
+      if (!(await gate.take(host, () => forThisBoard() && !gaveUp))) {
+        throw new Error(
+          forThisBoard()
+            ? 'Not asked: its board gave up on a struggling server'
+            : 'Not asked: the board it was for is over'
+        )
       }
       const triedAt = clock.now()
       let answer = null
@@ -453,27 +517,33 @@ export function createNetwork({
         outcome = e
       }
       const failed = outcome instanceof Error || isFailure(outcome)
-      // Reported before the place is given up, so the next in line waits
-      // out the back-off this try brought on
-      const backOff = failed
-        ? gate.failed(host, retryAfterMs(answer?.retryAfter, clock.now()))
-        : (gate.succeeded(host), 0)
+      let backOff = 0
+      if (!failed) gate.succeeded(host)
+      else {
+        backOff = gate.failed(host, retryAfterMs(answer?.retryAfter, clock.now()), triedAt)
+        // The board gives up if, by the time the host may be asked again,
+        // it will have been failing (in this board) longer than its patience
+        if (forThisBoard()) {
+          const since = Math.max(gate.failingSince(host), boardStarted)
+          gaveUp ||= clock.now() + backOff - since >= patienceMs
+        }
+      }
+      // After the board's patience is settled, so the next in line knows
+      // whether it's still wanted, and waits out this try's back-off if so
       gate.release(host)
 
       if (!failed) {
         await writeCopy(key, answer.status, answer.headers, answer.body ?? Buffer.alloc(0))
         fetchedThisRun.add(key)
       }
-      // A caller's own cancel, or the last try the board's patience allows
-      if (failed && !init?.signal?.aborted && started === generation) {
-        timeLost += clock.now() - triedAt + backOff
-        gaveUp = timeLost >= patienceMs
+      // Tried again unless its board gave up, or is over
+      if (failed && forThisBoard()) {
+        const why = outcome instanceof Error ? outcome.message : outcome
         if (!gaveUp) {
-          const why = outcome instanceof Error ? outcome.message : outcome
           log(`  ${host}: ${why}; asking again in ${Math.round(backOff / 1000)}s`)
           continue
         }
-        log(`  ${host}: ${outcome instanceof Error ? outcome.message : outcome}; giving up`)
+        log(`  ${host}: ${why}; giving up on this board`)
       }
       if (outcome instanceof Error) throw outcome
       return {
@@ -522,7 +592,7 @@ export function createNetwork({
     const taken = outcomes
     outcomes = new Map()
     generation++
-    timeLost = 0
+    boardStarted = clock.now()
     gaveUp = false
     return taken
   }

@@ -2,7 +2,14 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8">
-    <link rel="icon" href="/favicon.ico">
+    <!-- The locomotive icon: the .ico for browsers that don't read SVG icons,
+         the SVG for those that do (sharp at any size), and a square PNG for
+         an iPhone or iPad home screen, which rounds the corners itself.
+         The .ico holds 16, 32 and 48 px, but is labeled 32x32 only: given
+         a size list, Chrome prefers the .ico over the SVG. -->
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Roaring Steel</title>
     <meta name="description" content="A pick-up-and-deliver railroad game played on real maps of the US. Lay track across real terrain, carry goods between real towns, and race your rivals to build the richest railroad.">

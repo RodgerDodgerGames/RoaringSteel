@@ -24,7 +24,7 @@
  *   for the code still at those versions.
  * - `report.json`: what this run did to each board it built, and why any
  *   failed. A board that failed on its counts alone, which a run accepting
- *   the changes would pass, is marked `onlyCountsMoved`.
+ *   the changes should pass, is marked `onlyCountsMoved`.
  * - `summary.json`: the report in words, as the title and body of the
  *   GitHub issue the monthly refresh opens (see `refreshSummary`).
  * - `check.json`, from a check alone (`checkBoards`): whether the boards
@@ -519,10 +519,12 @@ export async function buildBoards({
     if (packed?.error) problems.push(packed.error)
     if (problems.length > 0) {
       console.log(`  failed after ${seconds}s:\n    ${problems.join('\n    ')}`)
-      // Failed on its counts alone, so a run accepting the changes would
-      // pass it. A board that also failed otherwise (say a download, which
-      // can move its counts too) wouldn't, so the refresh's issue suggests
-      // accepting the changes only for boards like this one.
+      // Failed on its counts alone, so a run accepting the changes should
+      // pass it (unless its file then fails to pack, which isn't tried for
+      // a board already failing). A board that also failed otherwise (say a
+      // download, which can move its counts too) wouldn't, so the
+      // refresh's issue suggests accepting the changes only for boards like
+      // this one.
       const onlyCountsMoved = problems.length === countProblems.length
       report.boards.push({ key, name, passed: false, seconds, requests, problems, onlyCountsMoved })
       await save()

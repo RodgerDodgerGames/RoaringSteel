@@ -161,28 +161,35 @@ jobs:
     steps:
       # Until the owner makes the R2 buckets and stores the R2 secrets, there's
       # nowhere to keep the boards, so the run says so and stops rather than
-      # failing each month. Some of the secrets but not all is a mistake in
-      # setting it up, though, which fails the run naming those missing:
-      # without the account ID, every R2 command would fail later on an
-      # address with no account in it ("https://.r2.cloudflarestorage.com").
+      # failing each month. "Not set up" means neither R2 key is stored; the
+      # account ID alone doesn't count, as the site's deploy needs it too
+      # (see ci.yml). One key without the other, or the keys without the
+      # account ID, is a mistake in setting it up, though, which fails the
+      # run naming what's missing: without the account ID, every R2 command
+      # would fail later on an address with no account in it
+      # ("https://.r2.cloudflarestorage.com").
       - name: Check R2 is set up
         id: r2
         env:
           # Here only to check it is set: the R2 address above is made from it
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          missing=()
-          if [ -z "$AWS_ACCESS_KEY_ID" ]; then missing+=(R2_ACCESS_KEY_ID); fi
-          if [ -z "$AWS_SECRET_ACCESS_KEY" ]; then missing+=(R2_SECRET_ACCESS_KEY); fi
-          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then missing+=(CLOUDFLARE_ACCOUNT_ID); fi
-          if [ "${#missing[@]}" -eq 0 ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          elif [ "${#missing[@]}" -eq 3 ]; then
-            echo "R2 isn't set up yet (the R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and CLOUDFLARE_ACCOUNT_ID secrets are missing), so there's nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$AWS_ACCESS_KEY_ID" ] && [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "R2 isn't set up yet (the R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY secrets are missing), so there's nothing to do." >> "$GITHUB_STEP_SUMMARY"
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::R2 is only partly set up. Missing secrets: ${missing[*]}"
-            exit 1
+            missing=()
+            if [ -z "$AWS_ACCESS_KEY_ID" ]; then missing+=(R2_ACCESS_KEY_ID); fi
+            if [ -z "$AWS_SECRET_ACCESS_KEY" ]; then missing+=(R2_SECRET_ACCESS_KEY); fi
+            if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then missing+=(CLOUDFLARE_ACCOUNT_ID); fi
+            if [ "${#missing[@]}" -gt 0 ]; then
+              # In the summary too, which the run's page shows first
+              message="R2 is only partly set up. Missing secrets: ${missing[*]}"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::$message"
+              exit 1
+            fi
+            echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
           echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
 

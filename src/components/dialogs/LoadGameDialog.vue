@@ -253,13 +253,13 @@ function handleClose() {
   width: 90vw;
 }
 
+/* Each saved game's box darkens its hairline under the pointer. Boxes in
+   dialogs are flat (roaring-steel.scss, section 7), so no lifting shadow. */
 .box {
-  transition: box-shadow 0.2s;
+  transition: border-color 0.2s;
 }
 
 .box:hover {
-  box-shadow:
-    0 0.5em 1em -0.125em rgba(10, 10, 10, 0.2),
-    0 0px 0 1px rgba(10, 10, 10, 0.02);
+  border-color: var(--bulma-text-weak);
 }
 </style>

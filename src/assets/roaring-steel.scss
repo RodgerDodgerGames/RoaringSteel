@@ -275,3 +275,87 @@ $timetable-accent: #e8d19f; // a shade deeper than the paper, for light buttons
   max-width: 70%;
   border-radius: 20px;
 }
+
+/////////////////////////////////////////////////////////////
+/// 7. Dialogs
+/////////////////////////////////////////////////////////////
+
+// Every dialog (Bulma's modal card) in the "ticket" look (#209): a flat
+// boxcar-red title bar with the title in Rye, a plain paper body, and a
+// dashed tear-off line above the buttons, like a railroad ticket's stub.
+// Bulma's own card draws a drop shadow under the title bar, a darker band
+// behind the buttons, and raised buttons; all three are gone. Dark mode
+// keeps the red title bar and draws the body in coal, since the body and
+// the line take Bulma's panel and border colors, which the dark theme sets.
+
+.modal {
+  // A gentler rounding than Bulma's large radius, and tighter padding.
+  // Bulma pads the title bar and the button row from the same variable.
+  --bulma-modal-card-head-radius: 6px;
+  --bulma-modal-card-foot-radius: 6px;
+  --bulma-modal-card-head-padding: 1rem 1.5rem;
+  --bulma-modal-card-body-padding: 1.5rem;
+}
+
+// The title bar: the top bar's boxcar red in both themes, with no shadow
+.modal-card-head {
+  background-color: var(--top-bar-background);
+  border-bottom: 0;
+  box-shadow: none;
+}
+
+.modal-card-title {
+  font-family: var(--font-brand);
+  font-size: 1.4rem;
+  line-height: 1.2;
+  color: var(--timetable-paper);
+}
+
+// The close button, as a faint paper circle with a paper X, so it reads on
+// the red rather than as Bulma's gray disc
+.modal-card-head .delete {
+  --bulma-delete-background-l: 100%;
+  --bulma-delete-background-alpha: 0.2;
+  --bulma-delete-color: var(--timetable-paper);
+
+  &:hover,
+  &:focus-visible {
+    --bulma-delete-background-alpha: 0.35;
+  }
+}
+
+// The button row: the same paper as the body, buttons to the right, and the
+// tear-off line drawn just inside the card's edges
+.modal-card-foot {
+  background-color: var(--bulma-scheme-main);
+  justify-content: flex-end;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 1.25rem;
+    right: 1.25rem;
+    border-top: 2px dashed var(--bulma-border);
+  }
+}
+
+// Flat buttons in dialogs: no raised shadow, and a plain outline in place
+// of Bulma's glow to show which one has the keyboard. Bulma's colored
+// buttons set their glow just as specifically, so this comes after them.
+.modal .button {
+  box-shadow: none;
+
+  &:focus-visible {
+    box-shadow: none;
+    outline: 2px solid var(--bulma-link-on-scheme);
+    outline-offset: 2px;
+  }
+}
+
+// Boxes inside dialogs (the saved games in Load Game) drawn flat too, with
+// a hairline in place of Bulma's shadow
+.modal .box {
+  border: 1px solid var(--bulma-border);
+  box-shadow: none;
+}

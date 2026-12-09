@@ -11,6 +11,7 @@ import GameView from './views/GameView.vue'
 import WelcomeView from './views/WelcomeView.vue'
 import GridProgressModal from './components/setup/GridProgressModal.vue'
 import BetaNotice from './components/dialogs/BetaNotice.vue'
+import BetaBadge from './components/BetaBadge.vue'
 
 // import stores
 import { useGameStore } from '@/stores/game'
@@ -250,6 +251,8 @@ function handleSetupCancel() {
       @cancel="handleSetupCancel"
     />
     <BetaNotice v-if="showBetaNotice" @close="showBetaNotice = false" />
+    <!-- The Beta tag in the top-left corner, on every screen (BetaBadge.vue) -->
+    <BetaBadge />
   </div>
 </template>
 

@@ -197,6 +197,9 @@ function openDialog(name) {
   font-size: 1.75rem;
   line-height: 1;
   white-space: nowrap;
+  /* Clears the Beta tag pinned to the screen's top-left corner
+     (BetaBadge.vue); goes when the tag does */
+  margin-left: 2.25rem;
   margin-right: auto; /* soaks up spare space */
 }
 

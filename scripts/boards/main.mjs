@@ -23,7 +23,8 @@
  *   checks.mjs). The manifests of earlier versions are left as they are,
  *   for the code still at those versions.
  * - `report.json`: what this run did to each board it built, and why any
- *   failed.
+ *   failed. A board that failed on its counts alone, which a run accepting
+ *   the changes should pass, is marked `onlyCountsMoved`.
  * - `summary.json`: the report in words, as the title and body of the
  *   GitHub issue the monthly refresh opens (see `refreshSummary`).
  * - `check.json`, from a check alone (`checkBoards`): whether the boards
@@ -138,21 +139,20 @@ export function boardFileName(name, contents) {
 }
 
 /**
- * Everything wrong with a newly built board (see checks.mjs).
+ * Everything wrong with a newly built board itself (see checks.mjs): all
+ * but how far its counts moved from its previous build, which the run
+ * checks apart (see `buildBoards`).
  * @param {Object} built - What `buildBoard` returned
  * @param {Map} outcomes - How each request made for it ended
- * @param {Object|null} previous - The board's previous counts, or null to
- *   skip comparing with them
- * @returns {Array<string>} What is wrong; empty if it passed
+ * @returns {Array<string>} What is wrong; empty if nothing is
  */
-function boardProblems({ file, stats, lostCells }, outcomes, previous) {
+function boardProblems({ file, stats, lostCells }, outcomes) {
   return [
     ...requestProblems(outcomes),
     ...lostCellProblems(lostCells),
     ...badNumbers(file).map((path) => `Not a number at ${path}`),
     ...gridProblems(file.grid.grid),
-    ...townProblems(stats),
-    ...changeProblems(stats, previous)
+    ...townProblems(stats)
   ]
 }
 
@@ -507,14 +507,26 @@ export async function buildBoards({
 
     const lastBuild = manifest.boards[key] ?? earlier.boards?.[key]
     const previous = acceptChanges ? null : (lastBuild?.stats ?? null)
-    const problems = built.error
+    const ownProblems = built.error
       ? [built.error, ...requestProblems(outcomes)]
-      : boardProblems(built, outcomes, previous)
+      : boardProblems(built, outcomes)
+    // How far its counts moved from its previous build, kept apart: a board
+    // that fails on those alone would pass with them accepted, which is
+    // worth saying when they moved on purpose (see `onlyCountsMoved`)
+    const countProblems = built.error ? [] : changeProblems(built.stats, previous)
+    const problems = [...ownProblems, ...countProblems]
     const packed = problems.length > 0 ? null : packBoardFile(built.file)
     if (packed?.error) problems.push(packed.error)
     if (problems.length > 0) {
       console.log(`  failed after ${seconds}s:\n    ${problems.join('\n    ')}`)
-      report.boards.push({ key, name, passed: false, seconds, requests, problems })
+      // Failed on its counts alone, so a run accepting the changes should
+      // pass it (unless its file then fails to pack, which isn't tried for
+      // a board already failing). A board that also failed otherwise (say a
+      // download, which can move its counts too) wouldn't, so the
+      // refresh's issue suggests accepting the changes only for boards like
+      // this one.
+      const onlyCountsMoved = problems.length === countProblems.length
+      report.boards.push({ key, name, passed: false, seconds, requests, problems, onlyCountsMoved })
       await save()
       continue
     }

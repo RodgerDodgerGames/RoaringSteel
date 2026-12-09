@@ -9,7 +9,9 @@
  * - the next part carries on, skipping the boards already rebuilt, and
  *   records the data its first part looked up;
  * - a board whose data hasn't changed comes out the same file, and isn't
- *   reported as changed.
+ *   reported as changed;
+ * - a board that failed on its counts alone is marked so, for the issue to
+ *   suggest accepting the changes; one whose download failed too isn't.
  */
 
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
@@ -30,15 +32,20 @@ vi.mock('../../../scripts/boards/sources.mjs', async (importOriginal) => ({
   fetchSources: mockFetchSources
 }))
 
-// Every board passes its checks, unless its build fails outright
+/** The checks of a board's counts and of its requests, which a test can fail */
+const mockChangeProblems = vi.hoisted(() => vi.fn())
+const mockRequestProblems = vi.hoisted(() => vi.fn())
+
+// Every board passes its checks, unless its build fails outright or a test
+// fails one of the two above
 vi.mock('../../../scripts/boards/checks.mjs', () => {
   const none = () => []
   return {
     badNumbers: none,
-    changeProblems: none,
+    changeProblems: mockChangeProblems,
     gridProblems: none,
     lostCellProblems: none,
-    requestProblems: none,
+    requestProblems: mockRequestProblems,
     townProblems: none
   }
 })
@@ -85,6 +92,8 @@ describe('buildBoards, for the monthly refresh', () => {
     )
     data = 'jobs 2021-2025'
     mockFetchSources.mockReset().mockResolvedValue(SOURCES)
+    mockChangeProblems.mockReset().mockReturnValue([])
+    mockRequestProblems.mockReset().mockReturnValue([])
     mockBuildBoard.mockReset().mockImplementation(async (board) => ({
       file: {
         buildVersion: BOARD_BUILD_VERSION,
@@ -146,6 +155,35 @@ describe('buildBoards, for the monthly refresh', () => {
     const built = await manifest()
     expect(built.sources).toBeUndefined()
     expect((await readOut('report.json')).sourcesRecorded).toBeUndefined()
+  })
+
+  it('marks a board that failed on its counts alone, and not one whose download failed too', async () => {
+    // Iowa's and Ohio's towns both moved, but Ohio also lost a download,
+    // which accepting the changes wouldn't mend
+    mockChangeProblems.mockImplementation((stats, previous) =>
+      previous ? ['Towns changed by 40% (5 → 3), more than 25%'] : []
+    )
+    const build = mockBuildBoard.getMockImplementation()
+    let ohio = false
+    mockBuildBoard.mockImplementation(async (board) => {
+      ohio = board.properties.NAME === 'Ohio'
+      return build(board)
+    })
+    // A first run, compared with nothing and with every download made,
+    // passes every board
+    expect(await run()).toBe(true)
+
+    mockRequestProblems.mockImplementation(() => (ohio ? ['Land cover request timed out'] : []))
+    expect(await run()).toBe(false)
+
+    const failed = (await readOut('report.json')).boards.filter(({ passed }) => !passed)
+    const byName = Object.fromEntries(failed.map((board) => [board.name, board]))
+    expect(byName.Iowa.onlyCountsMoved).toBe(true)
+    expect(byName.Ohio.onlyCountsMoved).toBe(false)
+    expect(byName.Ohio.problems).toEqual([
+      'Land cover request timed out',
+      'Towns changed by 40% (5 → 3), more than 25%'
+    ])
   })
 
   it('stops starting boards when its time is up, listing those left', async () => {

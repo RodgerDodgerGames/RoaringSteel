@@ -215,9 +215,7 @@ on keeps its own terms:
   OpenStreetMap's, under the Open Database License.
 - The commodity icons are under CC BY 3.0, and Font Awesome's icons under
   CC BY 4.0.
-- The typefaces from Google Fonts are under the SIL Open Font License. Eutemia I
-  and Saddlebag are under the 1001 Fonts Free For Commercial Use License (in
-  `src/assets/fonts/`).
+- The typefaces, from Google Fonts, are under the SIL Open Font License.
 
 This product uses the Census Bureau Data API but is not endorsed or certified
 by the Census Bureau.
@@ -231,7 +229,7 @@ The game's About dialog lists every credit; the list lives in `src/config/credit
 - Towns and industries: [U.S. Census Bureau](https://www.census.gov/data/developers.html) (American Community Survey, Quarterly Workforce Indicators, TIGERweb)
 - Town locations: [U.S. Geological Survey](https://www.usgs.gov/tools/geographic-names-information-system-gnis) (Geographic Names Information System)
 - Commodity icons: [game-icons.net](https://game-icons.net) (CC BY 3.0; authors in `src/assets/icons/commodities/CREDITS.md`)
-- Typefaces: Rye, Oswald, Averia Serif Libre, Barlow Semi Condensed and Libre Baskerville, from [Google Fonts](https://fonts.google.com/) (served from the site, through [Fontsource](https://fontsource.org/)); Eutemia I and Saddlebag, from [1001 Fonts](https://www.1001fonts.com/)
+- Typefaces: Rye, Oswald, Averia Serif Libre, Barlow Semi Condensed and Libre Baskerville, from [Google Fonts](https://fonts.google.com/) (served from the site, through [Fontsource](https://fontsource.org/))
 - Interface icons: [Font Awesome](https://fontawesome.com/)
 - Built with [Vue](https://vuejs.org/), [Pinia](https://pinia.vuejs.org/), [Leaflet](https://leafletjs.com/), [Turf.js](https://turfjs.org/) and [Bulma](https://bulma.io/)
 

@@ -1,0 +1,34 @@
+<!--
+  The game's icon (#200): a steam locomotive in timetable paper on boxcar
+  red, running on a brass rail. Browsers that read SVG icons use this one;
+  favicon.ico (16, 32 and 48 px) and apple-touch-icon.png (180 px, square
+  corners, since iOS rounds them itself) are drawn from it.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#7a2e22"/>
+  <g fill="#f1e6cf">
+    <!-- smokestack, flared at the top -->
+    <path d="M14 13h10l-2 5v7h-6v-7z"/>
+    <!-- boiler -->
+    <rect x="10" y="24" width="30" height="13" rx="3"/>
+    <!-- dome -->
+    <rect x="28" y="20" width="6" height="5" rx="2"/>
+    <!-- cab, with its roof -->
+    <rect x="40" y="16" width="16" height="21"/>
+    <rect x="38" y="13" width="20" height="4" rx="1"/>
+    <!-- cowcatcher -->
+    <path d="M10 37h6v6H4z"/>
+    <!-- frame -->
+    <rect x="10" y="37" width="46" height="4"/>
+  </g>
+  <!-- cab window -->
+  <rect x="44" y="20" width="8" height="7" rx="1" fill="#7a2e22"/>
+  <!-- wheels -->
+  <g fill="#f1e6cf" stroke="#7a2e22" stroke-width="2">
+    <circle cx="21" cy="46" r="6"/>
+    <circle cx="35" cy="46" r="6"/>
+    <circle cx="50" cy="47" r="5"/>
+  </g>
+  <!-- the rail -->
+  <rect x="4" y="53" width="56" height="3" fill="#c48a2c"/>
+</svg>

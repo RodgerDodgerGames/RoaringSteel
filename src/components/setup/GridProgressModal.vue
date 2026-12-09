@@ -97,42 +97,46 @@ const isIndeterminate = computed(() => percent.value === null)
 <template>
   <div class="modal" :class="{ 'is-active': isActive }">
     <div class="modal-background"></div>
-    <div class="modal-content">
-      <div v-if="error" class="box has-text-centered">
-        <h2 class="title is-4">Setup Failed</h2>
-        <p class="subtitle is-6 mb-4">{{ error }}</p>
+    <!-- A dialog card like the others (roaring-steel.scss, section 7), but
+         with no close button: the board is still being built -->
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="grid-progress-title">
+      <header class="modal-card-head">
+        <p id="grid-progress-title" class="modal-card-title">
+          {{ error ? 'Setup Failed' : 'Setting Up Game' }}
+        </p>
+      </header>
 
-        <div class="buttons is-centered">
-          <button class="button is-primary" @click="$emit('retry')">Try Again</button>
-          <button class="button is-light" @click="$emit('cancel')">{{ cancelLabel }}</button>
-        </div>
-      </div>
+      <section class="modal-card-body has-text-centered">
+        <p v-if="error">{{ error }}</p>
 
-      <div v-else class="box has-text-centered">
-        <h2 class="title is-4">Setting Up Game</h2>
-        <p class="subtitle is-6 mb-4">{{ phaseLabel }}</p>
+        <template v-else>
+          <p class="mb-4">{{ phaseLabel }}</p>
 
-        <progress
-          class="progress is-warning is-medium"
-          :value="isIndeterminate ? undefined : percent"
-          max="100"
-        >
-          <template v-if="!isIndeterminate">{{ percent }}%</template>
-        </progress>
+          <progress
+            class="progress is-warning is-medium"
+            :value="isIndeterminate ? undefined : percent"
+            max="100"
+          >
+            <template v-if="!isIndeterminate">{{ percent }}%</template>
+          </progress>
 
-        <p v-if="!isIndeterminate" class="has-text-grey">{{ percent }}% complete</p>
-      </div>
+          <p v-if="!isIndeterminate" class="has-text-grey">{{ percent }}% complete</p>
+        </template>
+      </section>
+
+      <!-- Only a failed setup has choices to make -->
+      <footer v-if="error" class="modal-card-foot buttons">
+        <button class="button is-primary" @click="$emit('retry')">Try Again</button>
+        <button class="button is-light" @click="$emit('cancel')">{{ cancelLabel }}</button>
+      </footer>
     </div>
   </div>
 </template>
 
 <style scoped>
-.modal-content {
+.modal-card {
   max-width: 400px;
-}
-
-.box {
-  padding: 2rem;
+  width: 90vw;
 }
 
 .progress {

@@ -110,7 +110,12 @@ export const CREDIT_GROUPS = [
         url: 'https://fonts.google.com/',
         note: 'The Rye, Oswald, Averia Serif Libre, Barlow Semi Condensed and Libre Baskerville typefaces'
       },
-      { name: 'Font Awesome', url: 'https://fontawesome.com/', note: 'Interface icons' }
+      { name: 'Font Awesome', url: 'https://fontawesome.com/', note: 'Interface icons' },
+      {
+        name: 'Library of Congress',
+        url: 'https://www.loc.gov/item/00694211/',
+        note: 'The welcome screen’s film: “Freight train” (Edison, 1898), public domain'
+      }
     ]
   },
   {

@@ -296,6 +296,8 @@ on keeps its own terms:
 - The commodity icons are under CC BY 3.0, and Font Awesome's icons under
   CC BY 4.0.
 - The typefaces, from Google Fonts, are under the SIL Open Font License.
+- The welcome screen's film, Edison's "Freight train" (1898), is public
+  domain.
 
 This product uses the Census Bureau Data API but is not endorsed or certified
 by the Census Bureau.
@@ -311,7 +313,30 @@ The game's About dialog lists every credit; the list lives in `src/config/credit
 - Commodity icons: [game-icons.net](https://game-icons.net) (CC BY 3.0; authors in `src/assets/icons/commodities/CREDITS.md`)
 - Typefaces: Rye, Oswald, Averia Serif Libre, Barlow Semi Condensed and Libre Baskerville, from [Google Fonts](https://fonts.google.com/) (served from the site, through [Fontsource](https://fontsource.org/))
 - Interface icons: [Font Awesome](https://fontawesome.com/)
+- Welcome screen film: "Freight train" (Edison, 1898), from the [Library of Congress](https://www.loc.gov/item/00694211/)
 - Built with [Vue](https://vuejs.org/), [Pinia](https://pinia.vuejs.org/), [Leaflet](https://leafletjs.com/), [Turf.js](https://turfjs.org/) and [Bulma](https://bulma.io/)
+
+### Welcome film
+
+The welcome screen plays 20 seconds (0:15 to 0:35) of "Freight train",
+downloaded from the Internet Archive's copy of the Library of Congress film
+(https://archive.org/details/loc-film-00694211-freight-train). It's cut at the
+film's full 1440×1080, without sound, in grayscale (the film is black and
+white), with a little grain removed so it compresses well, and with
+`+faststart` so it plays before it has finished downloading. To recut it,
+change `-ss` and `-to` (start and end, in seconds) and run, from the repo:
+
+```sh
+ffmpeg -ss 15 -to 35 -i freight-train.mp4 -an \
+  -vf "hue=s=0,hqdn3d=2:2:6:6,format=yuv420p" \
+  -c:v libx264 -preset veryslow -crf 34 -tune film -profile:v high \
+  -movflags +faststart src/assets/video/freight-train.mp4
+ffmpeg -i src/assets/video/freight-train.mp4 -frames:v 1 -q:v 5 \
+  src/assets/video/freight-train-poster.jpg
+```
+
+A higher `-crf` makes a smaller, blurrier file. At 34 the 20 seconds come to
+3.3 MB; the whole pass of the train (0:15 to 1:02) comes to 8.1 MB.
 
 ## File Summary
 
@@ -335,6 +360,7 @@ src/assets
   (CC BY 3.0; authors in its CREDITS.md)
 - fonts
 - images
+- video: the welcome screen's film and its poster (see Welcome film)
 
 src/components
 - vue components

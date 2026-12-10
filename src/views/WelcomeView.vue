@@ -26,6 +26,16 @@ import PlayerSelect from '@/components/setup/PlayerSelect.vue'
 import LoadGameDialog from '@/components/dialogs/LoadGameDialog.vue'
 import AboutButton from '@/components/AboutButton.vue'
 import { debug } from '@/composables/debug'
+// The backdrop film: 20 seconds of Edison's "Freight train" (1898), public
+// domain, from the Library of Congress. The README's "Welcome film" section
+// says how it was cut. The poster is its first frame, shown while the film
+// loads.
+import clip from '@/assets/video/freight-train.mp4'
+import poster from '@/assets/video/freight-train-poster.jpg'
+
+// Players who ask their system for less motion get the still poster instead
+// of the moving train. Read once, when the screen opens.
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 const props = defineProps({
   initialPane: {
@@ -75,6 +85,20 @@ function handlePlayerSelectBack() {
 
 <template>
   <section class="hero is-fullheight">
+    <!-- The backdrop: a muted, looping freight train film. It is decoration
+         only, so screen readers skip it. -->
+    <video
+      v-if="!reduceMotion"
+      class="backdrop"
+      :src="clip"
+      :poster="poster"
+      autoplay
+      muted
+      loop
+      playsinline
+      aria-hidden="true"
+    ></video>
+    <img v-else class="backdrop" :src="poster" alt="" />
     <div class="hero-body">
       <div id="welcomeContainer" class="container has-text-centered">
         <h1 class="title roaring-title">Welcome to Roaring Steel</h1>
@@ -116,9 +140,22 @@ function handlePlayerSelectBack() {
 <style scoped>
 /* Additional styling for the welcome screen */
 .hero {
-  background-image: url('@/assets/images/Unknown.jpg');
-  background-size: cover;
-  background-position: center;
+  position: relative;
+  overflow: hidden;
+  background-color: #000;
+}
+/* The film fills the screen behind everything, cropped rather than
+   letterboxed, and dimmed so the title and buttons stay readable */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: brightness(0.6);
+}
+.hero-body {
+  position: relative;
 }
 .roaring-title {
   font-family: var(--font-welcome-title);
@@ -126,15 +163,15 @@ function handlePlayerSelectBack() {
   color: transparent;
   -webkit-text-stroke: hsl(41, 55%, 88%) 0.4px;
 }
-/* The night-sky picture is dark in light and dark mode alike, so the
-   title and subtitle are always timetable paper */
+/* The dimmed film is dark in light and dark mode alike, so the title and
+   subtitle are always timetable paper */
 .roaring-subtitle {
   color: var(--timetable-paper);
 }
 /* The two buttons keep the colors they had before the Western Line
    restyle: Bulma's default cyan for New Game and the old pink for Load
    Game. The palette's own info and link colors (steel blue, denim) all but
-   vanish on the blue night sky. Bulma draws an outlined button's border and
+   vanish on the dark backdrop. Bulma draws an outlined button's border and
    text from --bulma-button-h/s/l, so setting those here recolors only these
    two buttons and leaves is-info and is-link alone everywhere else. */
 .button.is-info.is-outlined {

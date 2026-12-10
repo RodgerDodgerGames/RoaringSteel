@@ -92,7 +92,8 @@ export function useTurn({ buildTrack = null } = {}) {
   /**
    * Ends the active player's turn and passes play to the next player.
    * Advances the game turn when the round ends, and auto-saves then, once a
-   * round rather than after every turn, and when the game is won.
+   * round rather than after every turn. A turn that ends in a win ends the
+   * game instead, which the check for the win saves (see victory.js).
    * @returns {boolean} True if the turn was ended successfully.
    */
   function endTurn() {
@@ -111,11 +112,9 @@ export function useTurn({ buildTrack = null } = {}) {
     const finishing = playerStore.activePlayer
     const finishingId = finishing?.id
 
-    // A win ends the game where it stands: the turn is not passed on
-    if (finishingId !== undefined && checkForWinner(finishingId)) {
-      autoSave()
-      return true
-    }
+    // A win ends the game where it stands: the turn is not passed on. The
+    // check for it saves the won game (see victory.js).
+    if (finishingId !== undefined && checkForWinner(finishingId)) return true
 
     if (!playerStore.setActivePlayer(nextPlayer.value.id)) return false
 

@@ -1,7 +1,10 @@
 // Cloudflare deploy settings for Roaring Steel (see "Deploying" in README.md).
 //
-// The site is static files only: `npm run build` writes them to dist/, and
-// Cloudflare's Workers static assets serves them. There is no Worker script.
+// The site is static files: `npm run build` writes them to dist/, and
+// Cloudflare's Workers static assets serves them. A small Worker script
+// (worker/index.js) answers only the requests no file matches: the
+// anonymous game stats endpoint, /api/stats, and a 404 for the rest. It
+// keeps the stats in a D1 database (see "Game stats" in README.md).
 //
 // Two copies of the site, each its own Worker:
 // - The top level is production, "roaring-steel", on roaringsteel.com.
@@ -11,12 +14,15 @@
 //   engines from listing it.
 //
 // Settings like `routes` are not inherited by environments, so each copy
-// spells out its own.
+// spells out its own. Each has its own stats database, so trying the
+// preview site never mixes with the real stats.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "roaring-steel",
-  // The Workers runtime version the site is pinned to. Only matters for
-  // Worker code, which the site has none of; bump it whenever convenient.
+  // The Worker script, for requests no static file matches
+  "main": "./worker/index.js",
+  // The Workers runtime version the Worker script is pinned to; bump it
+  // whenever convenient
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist",
@@ -24,6 +30,9 @@
     // isn't a file is a plain 404 rather than the game's page.
     "not_found_handling": "none"
   },
+  // No Workers Logs: the stats Worker's requests are never stored by
+  // Cloudflare for us, so nothing about who sent a stat is kept anywhere
+  "observability": { "enabled": false },
   // Serve only on our own domain: no <name>.workers.dev address and no
   // per-version preview addresses for people to stumble onto.
   "workers_dev": false,
@@ -36,11 +45,27 @@
     { "pattern": "roaringsteel.com", "custom_domain": true },
     { "pattern": "www.roaringsteel.com", "custom_domain": true }
   ],
+  // The stats database, found by its name: the first deploy creates it, and
+  // CI then sets up its table from worker/migrations/ (see ci.yml)
+  "d1_databases": [
+    {
+      "binding": "STATS",
+      "database_name": "roaring-steel-stats",
+      "migrations_dir": "worker/migrations"
+    }
+  ],
   "env": {
     "preview": {
       "workers_dev": false,
       "preview_urls": false,
-      "routes": [{ "pattern": "dev.roaringsteel.com", "custom_domain": true }]
+      "routes": [{ "pattern": "dev.roaringsteel.com", "custom_domain": true }],
+      "d1_databases": [
+        {
+          "binding": "STATS",
+          "database_name": "roaring-steel-preview-stats",
+          "migrations_dir": "worker/migrations"
+        }
+      ]
     }
   }
 }

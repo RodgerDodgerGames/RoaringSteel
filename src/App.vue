@@ -29,6 +29,8 @@ import { debug } from '@/composables/debug'
 import { cellSizeFor } from '@/composables/boardScale'
 import { useTheme } from '@/composables/useTheme'
 import { boardKey, boardStates } from '@/composables/setup/boards'
+import { useGameStats } from '@/composables/gameStats'
+import { SETUP_SOURCES } from '@/config/stats'
 
 // setup stores
 const townsStore = useTownsStore()
@@ -41,6 +43,8 @@ const settingsStore = useSettingsStore()
 
 // setup composables
 const { autoSave, startNewGame } = useGamePersistence()
+// The anonymous game stats: a new game started, or its setup failed
+const { reportStarted, reportSetupFailed } = useGameStats()
 // The page's light or dark colors follow the Theme setting from the start
 useTheme()
 
@@ -133,12 +137,13 @@ async function handlePlayGameClick() {
   // The game is played by the game settings chosen for it, fixed from here
   gameStore.setGameSettings(settingsStore.settings)
 
+  // The board prebuilt, if it is: its file downloaded from our storage and
+  // its data put into the browser's database, so the setup below finds it
+  // all there and asks nothing of the government's servers. Otherwise null,
+  // and the board is built live (see the boards store).
+  let prebuilt = null
   try {
-    // The board prebuilt, if it is: its file downloaded from our storage
-    // and its data put into the browser's database, so the setup below
-    // finds it all there and asks nothing of the government's servers.
-    // Otherwise null, and the board is built live (see the boards store).
-    const prebuilt = await boardsStore.installPrebuilt(region.value)
+    prebuilt = await boardsStore.installPrebuilt(region.value)
 
     // run setup towns after the region is selected
     // The towns of every state on the board; those whose main city is off
@@ -148,7 +153,10 @@ async function handlePlayGameClick() {
     })
     // Leave the modal up on failure, as for the grid below: it shows the
     // error and offers a retry
-    if (townsStore.error) return
+    if (townsStore.error) {
+      reportSetupFailed(townsStore.failedSource, prebuilt !== null)
+      return
+    }
     // run cost grid setup
     // generate grid using the selected region bounds
     const bounds = turf.bbox(region.value)
@@ -166,7 +174,10 @@ async function handlePlayGameClick() {
 
     // Leave the modal up on failure so it can show the error and offer a retry.
     // Entering the game view here would drop the player onto an empty map.
-    if (!generated) return
+    if (!generated) {
+      reportSetupFailed(gridStore.failedSource, prebuilt !== null)
+      return
+    }
 
     // Leave off any town track cannot reach, such as one on an island too
     // far out to bridge: the grid says where the water is
@@ -188,6 +199,12 @@ async function handlePlayGameClick() {
     currentView.value = 'game'
     // auto-save after setup completes
     autoSave()
+    reportStarted()
+  } catch (e) {
+    // A fault in the setup itself, rather than a data source failing: still
+    // a failed setup for the stats, and still the error it was
+    reportSetupFailed(SETUP_SOURCES.other, prebuilt !== null)
+    throw e
   } finally {
     isSetupRunning.value = false
   }

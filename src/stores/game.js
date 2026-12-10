@@ -7,7 +7,8 @@
  *
  * It also holds the settings this game is played by (`gameSettings`), taken
  * from the player's settings as the game starts and fixed from then on, and
- * which help banners the players have dismissed in this game.
+ * which help banners the players have dismissed in this game, and how long
+ * the game has been played for.
  *
  * @module stores/game
  */
@@ -53,6 +54,15 @@ export const useGameStore = defineStore('gameStore', () => {
    * useHelpScreens.js). Saved with the game.
    */
   const dismissedHelp = ref([])
+
+  /**
+   * How long this game has been played, in seconds: only the time its map
+   * was on screen in a tab being looked at (see usePlayClock.js), so a game
+   * saved one evening and finished the next counts the evenings, not the
+   * night between. Saved with the game. Reported, in whole minutes, by the
+   * anonymous game stats when the game is won (see gameStats.js).
+   */
+  const playedSeconds = ref(0)
 
   // GETTERS
 
@@ -110,6 +120,14 @@ export const useGameStore = defineStore('gameStore', () => {
   }
 
   /**
+   * Adds to the time this game has been played.
+   * @param {number} seconds - The time played since the last addition
+   */
+  function addPlayTime(seconds) {
+    playedSeconds.value += seconds
+  }
+
+  /**
    * Hides a help banner for the rest of this game.
    * @param {string} name - The banner's name
    */
@@ -126,6 +144,7 @@ export const useGameStore = defineStore('gameStore', () => {
     winnerId.value = null
     gameSettings.value = gameSettingsFrom({})
     dismissedHelp.value = []
+    playedSeconds.value = 0
   }
 
   /**
@@ -133,9 +152,11 @@ export const useGameStore = defineStore('gameStore', () => {
    * @param {Object} state - Game state object with region and turn, the
    *   winner's id once the game is over (saves from before games could be
    *   won have none), the settings the game is played by, and the help
-   *   banners dismissed. A save from before game settings existed goes on
-   *   by the rules it was played by (RULES_BEFORE_GAME_SETTINGS); one from
-   *   before banners could be dismissed shows them all.
+   *   banners dismissed, and the time played. A save from before game
+   *   settings existed goes on by the rules it was played by
+   *   (RULES_BEFORE_GAME_SETTINGS); one from before banners could be
+   *   dismissed shows them all; one from before the time played was kept
+   *   counts from nothing.
    */
   function setGameState(state) {
     if (state.region) region.value = state.region
@@ -145,6 +166,8 @@ export const useGameStore = defineStore('gameStore', () => {
     dismissedHelp.value = Array.isArray(state.dismissedHelp)
       ? state.dismissedHelp.filter((name) => typeof name === 'string')
       : []
+    playedSeconds.value =
+      Number.isFinite(state.playedSeconds) && state.playedSeconds > 0 ? state.playedSeconds : 0
   }
 
   return {
@@ -154,6 +177,7 @@ export const useGameStore = defineStore('gameStore', () => {
     winnerId,
     gameSettings,
     dismissedHelp,
+    playedSeconds,
     // GETTERS
     isBuildingRound,
     isOver,
@@ -163,6 +187,7 @@ export const useGameStore = defineStore('gameStore', () => {
     advanceTurn,
     declareWinner,
     setGameSettings,
+    addPlayTime,
     dismissHelp,
     reset,
     setGameState

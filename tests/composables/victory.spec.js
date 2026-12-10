@@ -6,13 +6,25 @@
  * as a share and rounded up.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { majorCitiesNeeded, useVictory } from '@/composables/victory'
 import { usePlayerStore } from '@/stores/players'
 import { useGameStore } from '@/stores/game'
 import { useTownsStore } from '@/stores/towns'
 import { useTrackStore } from '@/stores/track'
 import { gameRules } from '@/config/game'
+
+// The anonymous game stats, to see a win reported (see gameStats.js)
+const mockReportFinished = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/gameStats', () => ({
+  useGameStats: () => ({ reportFinished: mockReportFinished })
+}))
+
+// The autosave, to see a win saved as it is declared
+const mockAutoSave = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useGamePersistence', () => ({
+  useGamePersistence: () => ({ autoSave: mockAutoSave })
+}))
 
 describe('victory', () => {
   describe('majorCitiesNeeded', () => {
@@ -40,6 +52,8 @@ describe('victory', () => {
     })
 
     beforeEach(() => {
+      mockReportFinished.mockClear()
+      mockAutoSave.mockClear()
       usePlayerStore().addPlayer({ name: 'Ann', color: 'red', cash: gameRules.victory.cash })
       useTownsStore().setTowns([city('A', 0), city('B', 0.3)])
       useTrackStore().addSegment({
@@ -67,11 +81,34 @@ describe('victory', () => {
       expect(useGameStore().winnerId).toBe(1)
     })
 
+    it('should save the won game at once, before reporting the win', () => {
+      // Won by a delivery, say, with no turn ending to save it: picked up
+      // again from an older save, it could be won, and reported, twice
+      useVictory().checkForWinner(1)
+
+      expect(mockAutoSave).toHaveBeenCalledTimes(1)
+      expect(mockAutoSave.mock.invocationCallOrder[0]).toBeLessThan(
+        mockReportFinished.mock.invocationCallOrder[0]
+      )
+    })
+
+    it('should report the win to the game stats, once', () => {
+      const { checkForWinner } = useVictory()
+
+      checkForWinner(1)
+      checkForWinner(1)
+
+      expect(mockReportFinished).toHaveBeenCalledTimes(1)
+      expect(mockReportFinished).toHaveBeenCalledWith(1)
+    })
+
     it('should not declare a player short of the cash', () => {
       usePlayerStore().updatePlayer(1, { cash: gameRules.victory.cash - 1 })
 
       expect(useVictory().checkForWinner(1)).toBe(false)
       expect(useGameStore().isOver).toBe(false)
+      expect(mockReportFinished).not.toHaveBeenCalled()
+      expect(mockAutoSave).not.toHaveBeenCalled()
     })
 
     it('should not declare a player whose track misses a city', () => {

@@ -43,6 +43,7 @@ import { createCellGrid, setCell, isEmptyGrid, withRoughness } from '@/composabl
 import { getGrid, getGridYears, putGrid } from '@/composables/database'
 import { BOARD_BUILD_VERSION } from '@/composables/setup/boardFile'
 import { gridApiConfig } from '@/config/grid'
+import { SETUP_SOURCES } from '@/config/stats'
 import { isRefusal, refusalMessage } from '@/composables/utils'
 import { useBoardsStore } from '@/stores/boards'
 
@@ -102,6 +103,13 @@ export const useGridStore = defineStore('gridStore', () => {
 
   /** Player-facing message when generation fails, otherwise null */
   const error = ref(null)
+
+  /**
+   * Which data source the failure in `error` came from, one of
+   * SETUP_SOURCES (see config/stats.js), for the anonymous game stats;
+   * null when there is no failure
+   */
+  const failedSource = ref(null)
 
   /**
    * How many cells the last grid built lost to downloads that failed, per
@@ -182,7 +190,10 @@ export const useGridStore = defineStore('gridStore', () => {
    */
   async function ensureWater() {
     if (await waterStore.load()) return true
-    return fail('Could not load the map of rivers and lakes. Check your connection and retry.')
+    return fail(
+      'Could not load the map of rivers and lakes. Check your connection and retry.',
+      SETUP_SOURCES.water
+    )
   }
 
   /**
@@ -194,6 +205,7 @@ export const useGridStore = defineStore('gridStore', () => {
     landCoverProgress.value = { completed: 0, total: 0 }
     currentPhase.value = 'initializing'
     error.value = null
+    failedSource.value = null
   }
 
   /**
@@ -258,7 +270,8 @@ export const useGridStore = defineStore('gridStore', () => {
       return fail(
         isRefusal(e)
           ? refusalMessage('The land cover server', 'its years', e)
-          : 'Could not reach the land cover server. Check your connection and retry.'
+          : 'Could not reach the land cover server. Check your connection and retry.',
+        SETUP_SOURCES.landCover
       )
     }
 
@@ -434,7 +447,10 @@ export const useGridStore = defineStore('gridStore', () => {
     }
 
     if (cellCount <= 0) {
-      return fail('That region is too small to build a grid from. Try selecting a larger area.')
+      return fail(
+        'That region is too small to build a grid from. Try selecting a larger area.',
+        SETUP_SOURCES.board
+      )
     }
 
     // Which cells are lake or sea, from the game's own water data: loaded
@@ -454,7 +470,7 @@ export const useGridStore = defineStore('gridStore', () => {
       landCoverPlan = planLandCover(shape, year)
     } catch (e) {
       console.error('Error planning terrain downloads:', e)
-      return fail('Could not plan the terrain downloads for this region.')
+      return fail('Could not plan the terrain downloads for this region.', SETUP_SOURCES.other)
     }
     elevationProgress.value = { completed: 0, total: elevationPlan.requestCount }
     landCoverProgress.value = { completed: 0, total: landCoverPlan.requestCount }
@@ -469,7 +485,10 @@ export const useGridStore = defineStore('gridStore', () => {
       })
     } catch (e) {
       console.error('Error fetching elevation data:', e)
-      return fail('Could not load elevation data for this region. Check your connection and retry.')
+      return fail(
+        'Could not load elevation data for this region. Check your connection and retry.',
+        SETUP_SOURCES.elevation
+      )
     } finally {
       isLoadingElevation.value = false
     }
@@ -482,11 +501,15 @@ export const useGridStore = defineStore('gridStore', () => {
     const failedElevations = elevations.elevation.filter(Number.isNaN).length
     lostCells.value = { elevation: failedElevations, landCover: 0 }
     if (failedElevations === cellCount) {
-      return fail('No elevation data came back for this region. Check your connection and retry.')
+      return fail(
+        'No elevation data came back for this region. Check your connection and retry.',
+        SETUP_SOURCES.elevation
+      )
     }
     if (failedElevations / cellCount > gridApiConfig.maxElevationFailureRate) {
       return fail(
-        `Elevation data was missing for ${failedElevations} of ${cellCount} cells. Check your connection and retry.`
+        `Elevation data was missing for ${failedElevations} of ${cellCount} cells. Check your connection and retry.`,
+        SETUP_SOURCES.elevation
       )
     }
 
@@ -501,7 +524,8 @@ export const useGridStore = defineStore('gridStore', () => {
     } catch (e) {
       console.error('Error fetching land cover data:', e)
       return fail(
-        'Could not load land cover data for this region. Check your connection and retry.'
+        'Could not load land cover data for this region. Check your connection and retry.',
+        SETUP_SOURCES.landCover
       )
     } finally {
       isLoadingLandCover.value = false
@@ -513,7 +537,8 @@ export const useGridStore = defineStore('gridStore', () => {
     lostCells.value = { ...lostCells.value, landCover: landCover.failed }
     if (landCover.failed / cellCount > gridApiConfig.maxLandCoverFailureRate) {
       return fail(
-        `Land cover data was missing for ${landCover.failed} of ${cellCount} cells. Check your connection and retry.`
+        `Land cover data was missing for ${landCover.failed} of ${cellCount} cells. Check your connection and retry.`,
+        SETUP_SOURCES.landCover
       )
     }
 
@@ -531,7 +556,10 @@ export const useGridStore = defineStore('gridStore', () => {
     }
 
     if (isEmptyGrid(built)) {
-      return fail('No terrain data came back for this region. Check your connection and retry.')
+      return fail(
+        'No terrain data came back for this region. Check your connection and retry.',
+        SETUP_SOURCES.terrain
+      )
     }
 
     const dropped = cellCount - built.count
@@ -557,11 +585,14 @@ export const useGridStore = defineStore('gridStore', () => {
    * instead of sitting on a bar that has stopped moving.
    *
    * @param {string} message - Player-facing explanation
+   * @param {string} source - Which data source let it down, one of
+   *   SETUP_SOURCES (see config/stats.js)
    * @returns {false}
    */
-  function fail(message) {
+  function fail(message, source) {
     console.error('Grid generation failed:', message)
     error.value = message
+    failedSource.value = source
     currentPhase.value = ''
     return false
   }
@@ -573,6 +604,7 @@ export const useGridStore = defineStore('gridStore', () => {
    */
   function clearError() {
     error.value = null
+    failedSource.value = null
   }
 
   /**
@@ -587,6 +619,7 @@ export const useGridStore = defineStore('gridStore', () => {
     landCoverProgress.value = { completed: 0, total: 0 }
     currentPhase.value = ''
     error.value = null
+    failedSource.value = null
     lostCells.value = { elevation: 0, landCover: 0 }
     source.value = null
   }
@@ -604,6 +637,7 @@ export const useGridStore = defineStore('gridStore', () => {
     isGridGenerated.value = true
     currentPhase.value = ''
     error.value = null
+    failedSource.value = null
     return true
   }
 
@@ -688,6 +722,7 @@ export const useGridStore = defineStore('gridStore', () => {
     currentPhase,
     progressPercent,
     error,
+    failedSource,
     lostCells,
     source,
     generateGrid,

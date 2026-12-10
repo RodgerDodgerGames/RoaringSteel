@@ -82,6 +82,25 @@ jobs:
           name: site
           path: dist/
 
+      # The anonymous game stats' database (see "Game stats" in README.md):
+      # changes to its table, from new files in worker/migrations/, are
+      # applied before the Worker that relies on them goes live. Each is
+      # applied once; D1 remembers which have been. The very first deploy
+      # creates the database, so until then there is none to change, and
+      # the step after the deploy sets up its table. Needs the token's D1
+      # Edit permission.
+      - name: Update the stats database
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then target=""; else target=preview; fi
+          if npx wrangler d1 info STATS --env="$target" > /dev/null 2>&1; then
+            npx wrangler d1 migrations apply STATS --remote --env="$target"
+          else
+            echo "No stats database yet: the deploy creates it."
+          fi
+
       # The top level of wrangler.jsonc is production (`--env=""` picks it
       # explicitly); `--env preview` is the preview site. The commit is
       # recorded on the deploy, so `npx wrangler deployments list` shows
@@ -93,3 +112,15 @@ jobs:
         run: |
           if [ "$GITHUB_REF_NAME" = main ]; then target=""; else target=preview; fi
           npx wrangler deploy --env="$target" --message "$GITHUB_REF_NAME ${GITHUB_SHA::7}"
+
+      # The deploy above creates the stats database the first time, by the
+      # name in wrangler.jsonc; this sets up its table then. On every later
+      # deploy the step before it has already applied everything, and this
+      # finds nothing to do.
+      - name: Set up the stats database
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then target=""; else target=preview; fi
+          npx wrangler d1 migrations apply STATS --remote --env="$target"

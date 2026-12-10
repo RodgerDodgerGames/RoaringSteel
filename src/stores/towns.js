@@ -67,6 +67,7 @@ import { fetchDataWindow } from '../composables/setup/dataWindow'
 import { isRefusal, refusalMessage, yieldToBrowser } from '../composables/utils'
 import { readCache, writeCache } from '../composables/database'
 import { debug } from '@/composables/debug'
+import { SETUP_SOURCES } from '@/config/stats'
 
 /**
  * The steps of the town setup, as the towns store reports them (see
@@ -181,6 +182,13 @@ export const useTownsStore = defineStore('towns', () => {
   /** Player-facing message when town setup fails, otherwise null */
   const error = ref(null)
 
+  /**
+   * Which data source the failure in `error` came from, one of
+   * SETUP_SOURCES (see config/stats.js), for the anonymous game stats;
+   * null when there is no failure
+   */
+  const failedSource = ref(null)
+
   /** Loading state for industry data fetching */
   const isLoadingIndustry = ref(false)
 
@@ -285,6 +293,7 @@ export const useTownsStore = defineStore('towns', () => {
   async function setupTowns(stateFipsCodes, region = null, { fromCache = false } = {}) {
     const states = [].concat(stateFipsCodes)
     error.value = null
+    failedSource.value = null
     debug.log('Setting up towns for states:', states)
     const isOnBoard = regionTest(region)
     const isOneState = states.length === 1
@@ -296,7 +305,7 @@ export const useTownsStore = defineStore('towns', () => {
     for (const state of states) {
       const result = await stateSites(state, isOneState, placed, fromCache)
       if (result.error) {
-        fail(result.error)
+        fail(result.error, result.source)
         return
       }
       results.push(result)
@@ -316,10 +325,10 @@ export const useTownsStore = defineStore('towns', () => {
    *   looked up so far in this setup (see `placeTown`); added to here
    * @param {boolean} fromCache - Play the state from its cache as it is,
    *   fetching nothing (see `setupTowns`)
-   * @returns {Promise<{dataWindow: Object, sites: Array, employment: Array, totalJobs: Object}|{error: string}>}
+   * @returns {Promise<{dataWindow: Object, sites: Array, employment: Array, totalJobs: Object}|{error: string, source: string}>}
    *   The state's sites and industry data (each industry's jobs, and every
    *   area's total), and the years they are for; or what to tell the player
-   *   when there are none
+   *   when there are none, and the data source to blame
    */
   async function stateSites(state, isOneState, placed, fromCache) {
     const where = isOneState ? '' : ` in ${stateName(state)}`
@@ -327,11 +336,18 @@ export const useTownsStore = defineStore('towns', () => {
     const cacheName = sitesCacheName(state)
     const saved = savedSites(await readCache(cacheName))
     const noTowns = noTownsMessage(isOneState ? null : stateName(state))
-    /** The cache whatever its years, or the message for the player */
-    const fallBack = async (message) => (saved ? playFromCache(state, saved) : { error: message })
+    /**
+     * The cache whatever its years, or the message for the player and the
+     * data source to blame (one of SETUP_SOURCES, see config/stats.js): the
+     * Census Bureau, which every lookup here asks (QWI for jobs, the census
+     * for population, TIGERweb for where towns go), unless told otherwise
+     */
+    const fallBack = async (message, source = SETUP_SOURCES.census) =>
+      saved ? playFromCache(state, saved) : { error: message, source }
 
-    // A prebuilt board's data, put in the cache just now
-    if (fromCache) return fallBack(noTowns)
+    // A prebuilt board's data, put in the cache just now: if it isn't
+    // there, the board file let setup down, not the Census Bureau
+    if (fromCache) return fallBack(noTowns, SETUP_SOURCES.prebuilt)
 
     // The state's latest years of jobs data
     let window
@@ -457,6 +473,7 @@ export const useTownsStore = defineStore('towns', () => {
    */
   function clearError() {
     error.value = null
+    failedSource.value = null
   }
 
   // HELPERS
@@ -564,11 +581,14 @@ export const useTownsStore = defineStore('towns', () => {
    * Gives up on the towns: there are none to play with, and `error` says why
    * for the setup screen.
    * @param {string} message - Player-facing explanation
+   * @param {string} source - The data source to blame, one of SETUP_SOURCES
+   *   (see config/stats.js)
    */
-  function fail(message) {
+  function fail(message, source) {
     towns.value = []
     setStep('')
     error.value = message
+    failedSource.value = source
   }
 
   /**
@@ -623,8 +643,10 @@ export const useTownsStore = defineStore('towns', () => {
         onBoard.filter((town) => !towns.value.includes(town)).map(({ name }) => name)
       )
     }
-    if (towns.value.length === 0) error.value = NO_TOWNS_ON_BOARD_MESSAGE
-    else assignTowns()
+    if (towns.value.length === 0) {
+      error.value = NO_TOWNS_ON_BOARD_MESSAGE
+      failedSource.value = SETUP_SOURCES.board
+    } else assignTowns()
     setStep('')
   }
 
@@ -714,6 +736,7 @@ export const useTownsStore = defineStore('towns', () => {
     towns.value = []
     dataWindow.value = null
     error.value = null
+    failedSource.value = null
     isLoadingIndustry.value = false
     isLoadingPopulation.value = false
     isLoadingCoordinates.value = false
@@ -787,6 +810,7 @@ export const useTownsStore = defineStore('towns', () => {
     industryCodes,
     dataWindow,
     error,
+    failedSource,
     isLoadingIndustry,
     isLoadingPopulation,
     isLoadingCoordinates,

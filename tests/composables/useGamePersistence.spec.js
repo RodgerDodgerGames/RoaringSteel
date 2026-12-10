@@ -649,6 +649,14 @@ describe('useGamePersistence', () => {
       expect(gameStore.dismissedHelp).toEqual(['building'])
     })
 
+    it('should keep the time the game has been played', async () => {
+      gameStore.addPlayTime(1800)
+
+      await roundTrip()
+
+      expect(gameStore.playedSeconds).toBe(1800)
+    })
+
     it('should start a new game with every help screen showing', () => {
       gameStore.dismissHelp('building')
 

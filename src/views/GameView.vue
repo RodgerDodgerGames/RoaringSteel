@@ -59,6 +59,7 @@ import useBuildTrack, { buildTrackKey } from '@/composables/map/useBuildTrack'
 import { useBotRunner, botRunnerKey } from '@/composables/bot/useBotRunner'
 import { usePlayerStore } from '@/stores/players'
 import { PLAN_VIEW } from '@/composables/map/mapViews'
+import { usePlayClock } from '@/composables/usePlayClock'
 
 const emit = defineEmits(['new-game'])
 
@@ -77,6 +78,9 @@ const botRunner = useBotRunner()
 provide(botRunnerKey, botRunner)
 const { isPlanning } = botRunner
 const playerStore = usePlayerStore()
+
+// Counts how long the game is played, for the anonymous game stats
+usePlayClock()
 
 // While a town is being chosen for the train, what clicking one does
 const mapStore = useMapStore()

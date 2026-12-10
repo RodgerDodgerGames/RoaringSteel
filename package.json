@@ -15,6 +15,7 @@
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
     "build-boards": "node scripts/build-boards.mjs",
+    "stats": "node scripts/stats.mjs",
     "build-bulma": "sass --load-path=node_modules src/assets/roaring-steel.scss src/assets/roaring-steel.css",
     "start": "npm run build-bulma -- --watch"
   },

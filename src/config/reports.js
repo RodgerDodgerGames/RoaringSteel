@@ -23,7 +23,7 @@ export const REPORT_PATH = '/api/report'
  * dev.roaringsteel.com. Not a secret: every page with the widget carries it,
  * and it can only start a check, never confirm one.
  */
-export const TURNSTILE_SITE_KEY = 'TURNSTILE_SITE_KEY_PENDING'
+export const TURNSTILE_SITE_KEY = '0x4AAAAAAGp8QH9Ma0HdAMf5'
 
 /**
  * Cloudflare's test widget, which always passes, used on localhost (the dev

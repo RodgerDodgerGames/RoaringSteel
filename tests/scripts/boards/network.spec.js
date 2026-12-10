@@ -2,9 +2,10 @@
  * Board Builder Network Tests (scripts/boards/network.mjs)
  *
  * The builder's stand-in for fetch keeps a copy of every answer worth
- * keeping, reuses copies by mode, paces each host, names itself, serves the
- * game's own files, and notes how every request ended, so a board built
- * while one failed can be refused.
+ * keeping, reuses copies by mode, is patient with each host (one request at
+ * a time, backing off one that struggles, until its board's patience is
+ * spent), names itself, serves the game's own files, and notes how every
+ * request ended, so a board built while one failed can be refused.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -12,15 +13,36 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  MAX_TURN_WAIT_MS,
   USER_AGENT,
   asksWhatsNewest,
   copyKey,
+  createGate,
   createNetwork,
-  createPacer,
   isFailure,
-  outcomeOf
+  outcomeOf,
+  retryAfterMs
 } from '../../../scripts/boards/network.mjs'
+
+/**
+ * A clock whose waits pass at once, moving its time on by as much, and
+ * which keeps a list of them
+ */
+function fakeClock() {
+  const clock = {
+    time: 0,
+    slept: [],
+    now: () => clock.time,
+    sleep: async (ms) => {
+      clock.slept.push(ms)
+      clock.time += ms
+    }
+  }
+  return clock
+}
+
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const BACK_OFF = [30 * SECOND, MINUTE, 2 * MINUTE, 5 * MINUTE]
 
 describe('copyKey', () => {
   it('leaves keys out of the address a copy is filed under', () => {
@@ -85,34 +107,124 @@ describe('isFailure', () => {
   })
 })
 
-describe('createPacer', () => {
-  it('spaces turns to a host by its gap, and leaves other hosts alone', () => {
-    let time = 1000
-    const turn = createPacer(
-      (host) => (host === 'slow.test' ? 500 : 100),
-      () => time
-    )
+describe('createGate', () => {
+  /** A gate whose hosts allow `inFlight` at once, half a second apart */
+  const gate = (clock, inFlight = 1) =>
+    createGate(() => ({ gapMs: 500, inFlight }), BACK_OFF, clock)
 
-    expect(turn('slow.test')).toBe(0)
-    expect(turn('slow.test')).toBe(500)
-    expect(turn('slow.test')).toBe(1000)
-    expect(turn('fast.test')).toBe(0)
+  it('lets one request at a time start to a host, each its gap after the last', async () => {
+    const clock = fakeClock()
+    const { take, release } = gate(clock)
+    const started = []
 
-    // Once the gap has passed, there is no wait
-    time = 5000
-    expect(turn('slow.test')).toBe(0)
+    await take('slow.test')
+    started.push(clock.now())
+    // The second waits for the first to be over, then for its gap
+    const second = take('slow.test').then(() => started.push(clock.now()))
+    await Promise.resolve()
+    expect(started).toEqual([0])
+    release('slow.test')
+    await second
+
+    expect(started).toEqual([0, 500])
   })
 
-  it('never makes a request wait past the limit, however many are asked at once', () => {
-    const turn = createPacer(
-      () => 500,
-      () => 0
-    )
-    const waits = Array.from({ length: 40 }, () => turn('busy.test'))
+  it('lets as many as a host allows start alongside, and other hosts alone', async () => {
+    const clock = fakeClock()
+    const { take } = gate(clock, 2)
+    await take('wide.test')
+    await take('wide.test')
+    await take('other.test')
+    // Spaced, but neither waited for the other to finish
+    expect(clock.slept).toEqual([500])
+  })
 
-    expect(Math.max(...waits)).toBe(MAX_TURN_WAIT_MS)
-    // Those up to the limit are still spaced out
-    expect(waits.slice(0, 3)).toEqual([0, 500, 1000])
+  it('backs a failing host off longer each time, and steps back down after a success', async () => {
+    const clock = fakeClock()
+    const { failed, succeeded } = gate(clock)
+    /** A failure once the last back-off is over */
+    const failLater = (host) => {
+      clock.time += 10 * MINUTE
+      return failed(host)
+    }
+    expect([1, 2, 3, 4, 5].map(() => failLater('down.test'))).toEqual([
+      30 * SECOND,
+      MINUTE,
+      2 * MINUTE,
+      5 * MINUTE,
+      5 * MINUTE
+    ])
+    succeeded('down.test')
+    expect(failLater('down.test')).toBe(2 * MINUTE)
+    // Each host on its own
+    expect(failed('other.test')).toBe(30 * SECOND)
+  })
+
+  it('makes the next request wait out a back-off, or longer if the server asked, within reason', async () => {
+    const clock = fakeClock()
+    const { take, release, failed } = gate(clock)
+    await take('busy.test')
+    expect(failed('busy.test', 90 * SECOND)).toBe(90 * SECOND)
+    release('busy.test')
+
+    await take('busy.test')
+    expect(clock.now()).toBe(90 * SECOND)
+    // Two hours asked for is five minutes given: the board's patience decides
+    expect(failed('busy.test', 2 * 60 * MINUTE)).toBe(5 * MINUTE)
+  })
+
+  it('counts tries that fail together as one bad patch', async () => {
+    const clock = fakeClock()
+    const { failed, failingSince } = gate(clock, 6)
+    // Six tries started together at 0, failing one after another
+    clock.time = 2 * MINUTE
+    const backOffs = [1, 2, 3, 4, 5, 6].map(() => failed('tiles.test', 0, 0))
+    expect(backOffs).toEqual(Array(6).fill(30 * SECOND))
+    expect(failingSince('tiles.test')).toBe(2 * MINUTE)
+    // A try started after them climbs the ladder
+    expect(failed('tiles.test', 0, clock.now() + 1)).toBe(MINUTE)
+  })
+
+  it('holds back a request already on its way to start when a back-off is set', async () => {
+    const clock = fakeClock()
+    const { take, failed } = gate(clock, 2)
+    await take('wide.test')
+    // The second is spaced half a second on; while it waits, the first fails
+    const sleep = clock.sleep
+    clock.sleep = async (ms) => {
+      clock.sleep = sleep
+      await sleep(ms)
+      failed('wide.test')
+    }
+    await take('wide.test')
+    expect(clock.now()).toBe(500 + 30 * SECOND)
+  })
+
+  it('gives a place straight back for a request no longer wanted', async () => {
+    const clock = fakeClock()
+    const { take, release, failed } = gate(clock)
+    await take('down.test')
+    let wanted = true
+    const waiting = take('down.test', () => wanted)
+    failed('down.test')
+    wanted = false
+    release('down.test')
+
+    expect(await waiting).toBe(false)
+    // No back-off waited out for it, and the place is free
+    expect(clock.slept).toEqual([])
+    expect(await take('down.test')).toBe(true)
+  })
+})
+
+describe('retryAfterMs', () => {
+  it('reads a number of seconds or a time, and nothing else', () => {
+    const now = Date.parse('2026-12-09T12:00:00Z')
+    expect(retryAfterMs('120', now)).toBe(2 * MINUTE)
+    expect(retryAfterMs('Wed, 09 Dec 2026 12:05:00 GMT', now)).toBe(5 * MINUTE)
+    expect(retryAfterMs('Wed, 09 Dec 2026 11:00:00 GMT', now)).toBe(0)
+    expect(retryAfterMs('soon', now)).toBe(0)
+    expect(retryAfterMs(null, now)).toBe(0)
   })
 })
 
@@ -166,9 +278,23 @@ describe('createNetwork', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
-  /** A network over the fake server, with no pacing */
-  const network = (mode) =>
-    createNetwork({ publicDir, copiesDir, mode, realFetch, gapFor: () => 0 })
+  /**
+   * A network over the fake server, with no gaps between requests, a clock
+   * whose waits pass at once, and by default no patience: a failure is
+   * final, and its board asks nothing more
+   */
+  const network = (mode, options = {}) =>
+    createNetwork({
+      publicDir,
+      copiesDir,
+      mode,
+      realFetch,
+      settingsFor: () => ({ gapMs: 0, inFlight: 1 }),
+      patienceMs: 0,
+      clock: fakeClock(),
+      log: () => {},
+      ...options
+    })
 
   it('fetches afresh, names itself, and asks only once a run', async () => {
     const { fetch } = network('live')
@@ -211,14 +337,19 @@ describe('createNetwork', () => {
     expect(offline.takeOutcomes().get('https://data.test/broken')).toMatch(/No saved copy/)
   })
 
-  it('asks again after an error wrapped in a success, keeping no copy of it', async () => {
-    const { fetch, takeOutcomes } = network('live')
-    await fetch('https://data.test/wrapped')
+  it('tries again after an error wrapped in a success, keeping no copy of it', async () => {
+    const { fetch, takeOutcomes } = network('live', { patienceMs: 10 * MINUTE })
+    realFetch.mockImplementationOnce(async () => new Response('{"error":{"code":503}}'))
     answers['https://data.test/wrapped'].body = '{"features":[]}'
 
     expect(await (await fetch('https://data.test/wrapped')).json()).toEqual({ features: [] })
     expect(realFetch).toHaveBeenCalledTimes(2)
     expect(takeOutcomes().get('https://data.test/wrapped')).toBe(200)
+
+    const offline = network('offline')
+    expect(await (await offline.fetch('https://data.test/wrapped')).json()).toEqual({
+      features: []
+    })
   })
 
   it("doesn't count a request left over from the last board against the next", async () => {
@@ -273,17 +404,90 @@ describe('createNetwork', () => {
   it('notes how each address ended, then forgets', async () => {
     const { fetch, takeOutcomes } = network('live')
     await fetch('https://data.test/ok')
+    await fetch('https://data.test/missing')
     await fetch('https://data.test/broken')
-    realFetch.mockRejectedValueOnce(new Error('connection reset'))
-    await expect(fetch('https://data.test/missing')).rejects.toThrow('connection reset')
-
     expect(takeOutcomes()).toEqual(
       new Map([
         ['https://data.test/ok', 200],
-        ['https://data.test/broken', 500],
-        ['https://data.test/missing', 'connection reset']
+        ['https://data.test/missing', 404],
+        ['https://data.test/broken', 500]
       ])
     )
     expect(takeOutcomes().size).toBe(0)
+
+    // The next board, whose request gets no answer at all
+    realFetch.mockRejectedValueOnce(new Error('connection reset'))
+    await expect(fetch('https://data.test/gone')).rejects.toThrow('connection reset')
+    expect(takeOutcomes()).toEqual(new Map([['https://data.test/gone', 'connection reset']]))
+  })
+
+  it('waits out a struggling server, longer each time, and keeps the answer it gets', async () => {
+    const clock = fakeClock()
+    const { fetch, takeOutcomes } = network('live', { patienceMs: 10 * MINUTE, clock })
+    realFetch
+      .mockResolvedValueOnce(new Response('busy', { status: 503 }))
+      .mockRejectedValueOnce(new Error('fetch failed'))
+      .mockResolvedValueOnce(
+        new Response('wait', { status: 429, headers: { 'Retry-After': '240' } })
+      )
+
+    expect(await (await fetch('https://data.test/ok')).text()).toBe('fresh')
+    expect(realFetch).toHaveBeenCalledTimes(4)
+    // Its own back-offs, then the longer wait the server asked for
+    expect(clock.slept).toEqual([30 * SECOND, MINUTE, 4 * MINUTE])
+    expect(takeOutcomes().get('https://data.test/ok')).toBe(200)
+    expect(await (await network('offline').fetch('https://data.test/ok')).text()).toBe('fresh')
+  })
+
+  it('gives a board up once its patience is spent, and asks nothing more for it', async () => {
+    const { fetch, takeOutcomes } = network('live', { patienceMs: 2 * MINUTE })
+
+    // Waits of 30 seconds and a minute fit in its two minutes; the third
+    // failure's two would not
+    const response = await fetch('https://data.test/broken')
+    expect(response.status).toBe(500)
+    expect(realFetch).toHaveBeenCalledTimes(3)
+
+    await expect(fetch('https://data.test/ok')).rejects.toThrow(/gave up/)
+    expect(realFetch).toHaveBeenCalledTimes(3)
+    expect(takeOutcomes()).toEqual(
+      new Map([
+        ['https://data.test/broken', 500],
+        ['https://data.test/ok', 'Not asked: its board gave up on a struggling server']
+      ])
+    )
+
+    // The next board starts with its patience whole
+    expect(await (await fetch('https://data.test/ok')).text()).toBe('fresh')
+  })
+
+  it('gives up a try that gets no answer in time', async () => {
+    realFetch.mockImplementationOnce(
+      (url, { signal }) =>
+        new Promise((resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason))
+        )
+    )
+    const { fetch } = network('live', { tryTimeoutMs: 20 })
+    await expect(fetch('https://data.test/ok')).rejects.toThrow('No answer within 0.02 seconds')
+  })
+
+  it('asks a host one request at a time, however many the setup asks at once', async () => {
+    const answered = []
+    realFetch.mockImplementation(async (url) => {
+      answered.push(`start ${url}`)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      answered.push(`end ${url}`)
+      return new Response('fine')
+    })
+    const { fetch } = network('live')
+
+    await Promise.all([fetch('https://data.test/a'), fetch('https://data.test/b')])
+    expect(answered).toEqual([
+      'start https://data.test/a',
+      'end https://data.test/a',
+      'start https://data.test/b',
+      'end https://data.test/b'
+    ])
   })
 })

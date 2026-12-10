@@ -53,6 +53,10 @@
  * on the first run after the version is raised, the one in the newest
  * earlier manifest.
  *
+ * A board that fails for a failed request is tried once more at the end of
+ * the run, after a pause (`SECOND_PASS_PAUSE_MS`), in case it only caught a
+ * server at a bad time.
+ *
  * The run exits with code 1 if any board failed, so a scheduled job knows.
  *
  * @module scripts/boards/main
@@ -143,12 +147,13 @@ export function boardFileName(name, contents) {
  * but how far its counts moved from its previous build, which the run
  * checks apart (see `buildBoards`).
  * @param {Object} built - What `buildBoard` returned
- * @param {Map} outcomes - How each request made for it ended
+ * @param {Array<string>} failedRequests - Its requests that failed (see
+ *   `requestProblems` in checks.mjs)
  * @returns {Array<string>} What is wrong; empty if nothing is
  */
-function boardProblems({ file, stats, lostCells }, outcomes) {
+function boardProblems({ file, stats, lostCells }, failedRequests) {
   return [
-    ...requestProblems(outcomes),
+    ...failedRequests,
     ...lostCellProblems(lostCells),
     ...badNumbers(file).map((path) => `Not a number at ${path}`),
     ...gridProblems(file.grid.grid),
@@ -200,6 +205,13 @@ async function readJson(path, fallback) {
     throw e
   }
 }
+
+/**
+ * How long a run waits before trying its failed boards again, in ms (see
+ * `buildBoards`): time for a struggling server to recover, as it did
+ * within the hour in the first refresh (#211).
+ */
+export const SECOND_PASS_PAUSE_MS = 15 * 60 * 1000
 
 /** Waits a while */
 function pause(ms) {
@@ -346,6 +358,14 @@ export function refreshSummary(report, buildVersion) {
   lines.push(...table(`## New at ${version}`, added))
   const unchanged = passed.length - changed.length - added.length
   if (unchanged > 0) lines.push(`${boardCount(unchanged)} rebuilt with no change.`, '')
+  const triedAgain = report.boards.filter((board) => board.triedAgain)
+  if (triedAgain.length > 0) {
+    const outcome = ({ name, passed }) => `${name} (${passed ? 'passed' : 'failed again'})`
+    lines.push(
+      `Tried again after a pause, having failed at first: ${triedAgain.map(outcome).join(', ')}.`,
+      ''
+    )
+  }
   if (failed.length > 0) {
     lines.push(
       '## Failed',
@@ -399,6 +419,9 @@ export function refreshSummary(report, buildVersion) {
  *   a run of its own.
  * @param {number} [options.stopAfterMs] - How long to go on starting
  *   boards; once it's up, the run stops and lists the boards left
+ * @param {number|null} [options.secondPassPauseMs] - How long to wait
+ *   before trying the failed boards again (see `SECOND_PASS_PAUSE_MS`);
+ *   null for no second pass
  * @returns {Promise<boolean>} True if every board built passed
  */
 export async function buildBoards({
@@ -409,7 +432,8 @@ export async function buildBoards({
   acceptChanges,
   takeOutcomes,
   since = null,
-  stopAfterMs = Infinity
+  stopAfterMs = Infinity,
+  secondPassPauseMs = SECOND_PASS_PAUSE_MS
 }) {
   const runStarted = Date.now()
   const allBoards = everyBoard(await stateFeatures(publicDir))
@@ -472,27 +496,18 @@ export async function buildBoards({
     await writeFile(join(outDir, 'report.json'), JSON.stringify(report, null, 2))
   }
 
-  let attempted = 0
-  for (const [index, board] of boards.entries()) {
+  /**
+   * Builds one board and checks it. One that passes is written out and
+   * entered in the manifest; either way, returns its entry for the report.
+   * @param {Object} board - The board's feature (see `everyBoard`)
+   * @param {string} label - Where it comes in the run, for the log
+   * @returns {Promise<Object>} Its entry in the report
+   */
+  async function buildOne(board, label) {
     const key = boardKey(board)
     const name = board.properties.NAME
-    if (since && isDone(board)) {
-      console.log(`[${index + 1}/${boards.length}] ${name}: rebuilt earlier in this refresh`)
-      continue
-    }
-    if (Date.now() - runStarted >= stopAfterMs) {
-      report.stopped = true
-      report.remaining = boards
-        .slice(index)
-        .filter((left) => !isDone(left))
-        .map((left) => left.properties.NAME)
-      console.log(`Out of time, with ${boardCount(report.remaining.length)} left.`)
-      break
-    }
-    if (attempted > 0) await pause(pauseMs)
-    attempted++
     const started = Date.now()
-    console.log(`[${index + 1}/${boards.length}] ${name} (${key})…`)
+    console.log(`${label} ${name} (${key})…`)
 
     takeOutcomes()
     let built
@@ -507,9 +522,10 @@ export async function buildBoards({
 
     const lastBuild = manifest.boards[key] ?? earlier.boards?.[key]
     const previous = acceptChanges ? null : (lastBuild?.stats ?? null)
+    const failedRequests = requestProblems(outcomes)
     const ownProblems = built.error
-      ? [built.error, ...requestProblems(outcomes)]
-      : boardProblems(built, outcomes)
+      ? [built.error, ...failedRequests]
+      : boardProblems(built, failedRequests)
     // How far its counts moved from its previous build, kept apart: a board
     // that fails on those alone would pass with them accepted, which is
     // worth saying when they moved on purpose (see `onlyCountsMoved`)
@@ -526,9 +542,19 @@ export async function buildBoards({
       // refresh's issue suggests accepting the changes only for boards like
       // this one.
       const onlyCountsMoved = problems.length === countProblems.length
-      report.boards.push({ key, name, passed: false, seconds, requests, problems, onlyCountsMoved })
-      await save()
-      continue
+      // A request of its failed: it may only have caught a server at a bad
+      // time, so is worth trying again (see the second pass)
+      const requestsFailed = failedRequests.length > 0
+      return {
+        key,
+        name,
+        passed: false,
+        seconds,
+        requests,
+        problems,
+        onlyCountsMoved,
+        requestsFailed
+      }
     }
 
     const { contents } = packed
@@ -553,7 +579,7 @@ export async function buildBoards({
     console.log(
       `  ${built.stats.towns} towns, ${built.stats.cells} cells, ${kb} KB, ${requests} requests, ${seconds}s`
     )
-    report.boards.push({
+    return {
       key,
       name,
       passed: true,
@@ -564,8 +590,53 @@ export async function buildBoards({
       isNew,
       stats: countsOf(built.stats),
       previousStats: countsOf(lastBuild?.stats)
-    })
+    }
+  }
+
+  let attempted = 0
+  for (const [index, board] of boards.entries()) {
+    const name = board.properties.NAME
+    const label = `[${index + 1}/${boards.length}]`
+    if (since && isDone(board)) {
+      console.log(`${label} ${name}: rebuilt earlier in this refresh`)
+      continue
+    }
+    if (Date.now() - runStarted >= stopAfterMs) {
+      report.stopped = true
+      report.remaining = boards
+        .slice(index)
+        .filter((left) => !isDone(left))
+        .map((left) => left.properties.NAME)
+      console.log(`Out of time, with ${boardCount(report.remaining.length)} left.`)
+      break
+    }
+    if (attempted > 0) await pause(pauseMs)
+    attempted++
+    report.boards.push(await buildOne(board, label))
     await save()
+  }
+
+  // The second pass (#213): a board whose requests failed may only have
+  // caught a server at a bad time, so after a pause long enough for it to
+  // recover, each is tried once more, if there's time left. Not one that
+  // failed otherwise (on its counts, say, or a fault in the code), which
+  // would only fail the same way again; nor in a run that ran out of time,
+  // or one with no servers to recover.
+  const failedFirst = report.boards.filter((entry) => !entry.passed && entry.requestsFailed)
+  const timeForIt = Date.now() + (secondPassPauseMs ?? 0) - runStarted < stopAfterMs
+  if (failedFirst.length > 0 && secondPassPauseMs !== null && !report.stopped && timeForIt) {
+    const minutes = Math.round(secondPassPauseMs / 60000)
+    console.log(`Trying ${boardCount(failedFirst.length)} again in ${minutes} minutes…`)
+    await pause(secondPassPauseMs)
+    for (const [index, entry] of failedFirst.entries()) {
+      // Those it has no time for keep their first failure
+      if (Date.now() - runStarted >= stopAfterMs) break
+      if (index > 0) await pause(pauseMs)
+      const board = boards.find((candidate) => boardKey(candidate) === entry.key)
+      const again = await buildOne(board, `[again ${index + 1}/${failedFirst.length}]`)
+      report.boards[report.boards.indexOf(entry)] = { ...again, triedAgain: true }
+      await save()
+    }
   }
 
   // Every board rebuilt from the newest data and passed: that data is what

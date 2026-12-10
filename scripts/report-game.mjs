@@ -1,6 +1,7 @@
 /**
  * Downloads a player report's saved game, or lists the reports held past a
- * day's cap.
+ * day's cap. How to use it, and the rest of looking after player reports, is
+ * in docs/player-reports.md.
  *
  *   npm run report-game 312                    # issue #312's game, as report-312.json
  *   npm run report-game -- --held              # reports held on roaringsteel.com

@@ -363,7 +363,7 @@ scripts (run by hand, never at game time; each file's header says when)
 - `npm run build-boards`: builds the prebuilt boards (see Prebuilt boards)
 - `npm run stats`: prints the anonymous game stats (see Game stats)
 - `npm run report-game`: downloads a player report's saved game, or lists
-  held reports
+  held reports (see docs/player-reports.md)
 
 src/assets
 - icons/towns

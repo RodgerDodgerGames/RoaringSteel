@@ -36,6 +36,14 @@ minutes it took, and, when a board can't be set up, which data source failed.
 Nothing kept could tell who you are: no names, no saved games, no IP address,
 and no time of day, only the date (see [Game stats](#game-stats)).
 
+When something goes wrong, the game sends an error report to
+[Sentry](https://sentry.io/), a service for tracking down bugs: the error,
+where in the game's code it happened, your browser, and the clicks just
+before it. Reports carry no names and no saved games, and Sentry is set not to
+store IP addresses. The public site also counts visits with Cloudflare Web
+Analytics, which sets no cookies and doesn't follow you from one visit to the
+next.
+
 To set up a board, the game downloads public data from the Census Bureau and
 the U.S. Geological Survey, prebuilt boards from boards.roaringsteel.com, and
 the map's pictures from Mapbox. Like any website, those servers see your
@@ -122,6 +130,24 @@ These are done once, by the repository owner.
    redirect runs before the site, so `www` never reaches it.
 3. **CI as a required check.** In `main`'s ruleset, require the `verify`
    status check to pass before merging.
+4. **Error reports.** The game reports to the `roaring-steel` project in the
+   `roaring-steel` Sentry organization; its DSN, which isn't a secret, is in
+   `src/config/monitoring.js`. In the organization's Security & Privacy
+   settings, turn on "Prevent Storing of IP Addresses". Then create an
+   organization auth token (Settings → Auth Tokens) and store it, so each
+   deploy uploads its source maps and reports show the original code:
+
+   ```sh
+   gh secret set SENTRY_AUTH_TOKEN
+   ```
+
+   Until the secret is set, deploys still go out, with minified stack traces.
+   The preview site's reports are filed under the `preview` environment, apart
+   from the public site's (`production`).
+5. **Visitor counts.** roaringsteel.com is added in Cloudflare's Web
+   Analytics, with the JS snippet; the token from its snippet, which isn't a
+   secret either, is in `src/config/monitoring.js`. The game loads the snippet
+   on the public site only, so the preview's visits aren't counted.
 
 ## Prebuilt boards
 

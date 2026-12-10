@@ -13,7 +13,9 @@
  *
  * There is no backup map. If Mapbox can't be reached, or the build has no
  * Mapbox token, the board shows on the plain background under the tiles
- * and the game plays on.
+ * and the game plays on. Tiles failing to load are reported, once per map
+ * and only after several, so a Mapbox outage or a token it no longer takes
+ * is noticed (see errorReports.js).
  *
  * @module composables/map/basemap
  */
@@ -21,6 +23,7 @@
 import L from 'leaflet'
 import { basemapConfig } from '@/config/map'
 import mapboxLogoUrl from '@/assets/images/mapbox-logo.svg'
+import { reportTilesFailed } from '@/composables/errorReports'
 
 /**
  * Mapbox's logo as a Leaflet control: a link to Mapbox showing the logo
@@ -68,6 +71,32 @@ const SeamlessTileLayer = L.TileLayer.extend({
 })
 
 /**
+ * How many tiles must fail to load on one map, with the browser online,
+ * before it is reported. A Mapbox outage or a token it no longer takes
+ * fails every tile, and the first screen alone asks for a dozen or so; one
+ * or two failures are more likely a flaky connection, and not reported.
+ */
+export const TILE_FAILURES_TO_REPORT = 5
+
+/**
+ * Reports a tile layer's failures, once, after TILE_FAILURES_TO_REPORT of
+ * them. Failures while the browser is offline are the player's network,
+ * not Mapbox, so aren't counted.
+ * @param {L.TileLayer} tiles - The background's tile layer
+ */
+function reportTileFailures(tiles) {
+  let failures = 0
+  const onFailure = () => {
+    if (!navigator.onLine) return
+    failures += 1
+    if (failures < TILE_FAILURES_TO_REPORT) return
+    tiles.off('tileerror', onFailure)
+    reportTilesFailed('mapbox')
+  }
+  tiles.on('tileerror', onFailure)
+}
+
+/**
  * Puts the background on the game map, with Mapbox's logo and credit line.
  * @param {L.Map} map - The game map, newly made
  */
@@ -83,7 +112,7 @@ export function addBasemap(map) {
     return
   }
 
-  new SeamlessTileLayer(tilesUrl, {
+  const tiles = new SeamlessTileLayer(tilesUrl, {
     accessToken,
     // 512px tiles, asked for one zoom out (see basemapConfig.tilesUrl). Zoom
     // 0 would then ask for zoom -1, which doesn't exist; the game never
@@ -93,6 +122,7 @@ export function addBasemap(map) {
     minZoom: 1,
     maxZoom
   }).addTo(map)
+  reportTileFailures(tiles)
 
   // Leaflet stacks a bottom corner's controls upward, each new one above the
   // last: the credit line goes in first, along the bottom, the logo above it

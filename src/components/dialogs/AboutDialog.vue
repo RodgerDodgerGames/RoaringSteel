@@ -72,6 +72,13 @@ const emit = defineEmits(['close'])
           you are: no names, no saved games, no IP address, and no time of day, only the date.
         </p>
         <p class="mt-2">
+          When something goes wrong, the game sends an error report to Sentry, a service for
+          tracking down bugs: the error, where in the game's code it happened, your browser, and the
+          clicks just before it. Reports carry no names and no saved games, and Sentry is set not to
+          store IP addresses. The public site also counts visits with Cloudflare Web Analytics,
+          which sets no cookies and doesn't follow you from one visit to the next.
+        </p>
+        <p class="mt-2">
           To set up a board, the game downloads public data from the Census Bureau and the U.S.
           Geological Survey, prebuilt boards from boards.roaringsteel.com, and the map's pictures
           from Mapbox. Like any website, those servers see your browser's IP address when it asks

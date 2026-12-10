@@ -5,6 +5,8 @@ import { resolve, sep } from 'node:path'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import VueDevTools from 'vite-plugin-vue-devtools'
+import { sentryVitePlugin } from '@sentry/vite-plugin'
+import { version } from './package.json'
 
 /**
  * Serves the board builder's local output folder (see
@@ -64,16 +66,66 @@ function localBoards(folder) {
   }
 }
 
+/**
+ * The name of the release this build is, for Sentry (see
+ * composables/errorReports.js): the game's version and, in CI, the commit
+ * it is built from, as `0.7.0+ed7af95`. Each deploy is then told apart in
+ * Sentry, though the version changes only now and then.
+ */
+const release = process.env.GITHUB_SHA
+  ? `${version}+${process.env.GITHUB_SHA.slice(0, 7)}`
+  : version
+
+/**
+ * Uploads the build's source maps to Sentry, so an error report from the
+ * deployed game shows the original code rather than the minified bundle
+ * (see composables/errorReports.js). It marks each bundle file with an ID
+ * matching its source map, which is how Sentry pairs the two.
+ *
+ * Only in CI's build for a deploy, the one place `SENTRY_AUTH_TOKEN` is set
+ * (see .github/workflows/ci.yml): every other build, local ones included,
+ * leaves the plugin out and uploads nothing.
+ *
+ * No commits are linked to the release (that needs Sentry's GitHub app,
+ * which the project doesn't use), and the plugin's own usage reports to
+ * Sentry are turned off.
+ *
+ * @param {string|undefined} authToken - Sentry's auth token, if this build has one
+ * @returns {Array<Object>} The plugin, or nothing
+ */
+function sentrySourceMaps(authToken) {
+  if (!authToken) return []
+  return sentryVitePlugin({
+    org: 'roaring-steel',
+    project: 'roaring-steel',
+    authToken,
+    telemetry: false,
+    // The release the game reports under, which it is given below
+    // (`define`), so the plugin needn't write it into the bundle too
+    release: { name: release, inject: false, setCommits: false }
+  })
+}
+
 // https://vitejs.dev/config/
 // Console output is deliberately left in the production bundle: warnings and
 // errors always print, and composables/debug.js decides whether debug output
 // does, so `?debug` works on the live site too.
 export default defineConfig({
-  plugins: [vue(), VueDevTools(), localBoards(process.env.BOARDS_DIR ?? 'board-build')],
+  plugins: [
+    vue(),
+    VueDevTools(),
+    localBoards(process.env.BOARDS_DIR ?? 'board-build'),
+    // Last, as Sentry asks: it reads the finished bundle
+    ...sentrySourceMaps(process.env.SENTRY_AUTH_TOKEN)
+  ],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url))
     }
+  },
+  // The release name, for the game to report under
+  define: {
+    'import.meta.env.VITE_RELEASE': JSON.stringify(release)
   },
   build: {
     sourcemap: true

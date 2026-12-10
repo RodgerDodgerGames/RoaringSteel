@@ -40,7 +40,13 @@ jobs:
       - name: Test
         run: npm run test:run
 
+      # A push's build, which is deployed, uploads its source maps to Sentry
+      # (see sentrySourceMaps in vite.config.js). A PR's build isn't
+      # deployed, so it gets no token and uploads nothing; nor does any
+      # build before the secret is set.
       - name: Build
+        env:
+          SENTRY_AUTH_TOKEN: ${{ github.event_name == 'push' && secrets.SENTRY_AUTH_TOKEN || '' }}
         run: npm run build
 
       # Hand the tested build to the deploy job. PRs don't deploy, so they

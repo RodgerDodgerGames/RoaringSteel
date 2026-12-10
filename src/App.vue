@@ -30,6 +30,7 @@ import { cellSizeFor } from '@/composables/boardScale'
 import { useTheme } from '@/composables/useTheme'
 import { boardKey, boardStates } from '@/composables/setup/boards'
 import { useGameStats } from '@/composables/gameStats'
+import { reportSetupFailure } from '@/composables/errorReports'
 import { SETUP_SOURCES } from '@/config/stats'
 
 // setup stores
@@ -154,7 +155,10 @@ async function handlePlayGameClick() {
     // Leave the modal up on failure, as for the grid below: it shows the
     // error and offers a retry
     if (townsStore.error) {
+      // A data source let the setup down: counted in the game stats, and
+      // reported to Sentry with the error the player is shown
       reportSetupFailed(townsStore.failedSource, prebuilt !== null)
+      reportSetupFailure(townsStore.error, townsStore.failedSource, region.value, prebuilt !== null)
       return
     }
     // run cost grid setup
@@ -176,6 +180,7 @@ async function handlePlayGameClick() {
     // Entering the game view here would drop the player onto an empty map.
     if (!generated) {
       reportSetupFailed(gridStore.failedSource, prebuilt !== null)
+      reportSetupFailure(gridStore.error, gridStore.failedSource, region.value, prebuilt !== null)
       return
     }
 
@@ -202,7 +207,8 @@ async function handlePlayGameClick() {
     reportStarted()
   } catch (e) {
     // A fault in the setup itself, rather than a data source failing: still
-    // a failed setup for the stats, and still the error it was
+    // a failed setup for the stats, and still the error it was, which
+    // Sentry catches as it does any other
     reportSetupFailed(SETUP_SOURCES.other, prebuilt !== null)
     throw e
   } finally {

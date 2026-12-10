@@ -15,7 +15,11 @@
  * when their own turn comes round.
  *
  * No turn ends once the game is won, so the winning turn is closed into the
- * turn history (see the history store) as the win is declared.
+ * turn history (see the history store) as the win is declared, and the game
+ * is autosaved then and there, whether it was won by a delivery or as a
+ * turn ended. Then the win is reported to the anonymous game stats (see
+ * gameStats.js): saved first, a game picked up again from its autosave is
+ * already won, and can't be won, and reported, a second time.
  *
  * @module composables/victory
  */
@@ -27,6 +31,8 @@ import { usePlayerStore } from '@/stores/players'
 import { useTownsStore } from '@/stores/towns'
 import { useNetworkStore } from '@/stores/network'
 import { useHistoryStore } from '@/stores/history'
+import { useGameStats } from '@/composables/gameStats'
+import { useGamePersistence } from '@/composables/useGamePersistence'
 
 /**
  * How many major cities a player must join to win, out of however many the
@@ -44,6 +50,7 @@ export function useVictory() {
   const townsStore = useTownsStore()
   const networkStore = useNetworkStore()
   const historyStore = useHistoryStore()
+  const { reportFinished } = useGameStats()
 
   /**
    * How close a player is to winning: their cash against what is needed,
@@ -78,6 +85,11 @@ export function useVictory() {
     if (!progress(playerId).hasWon) return false
     gameStore.declareWinner(playerId)
     historyStore.closeTurn(playerId)
+    // Asked for here, at the win, not as useVictory starts: the trains
+    // store uses this composable as it is set up, and the save reads the
+    // trains store, which isn't ready yet then
+    useGamePersistence().autoSave()
+    reportFinished(playerId)
     return true
   }
 

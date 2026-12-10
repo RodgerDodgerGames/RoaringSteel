@@ -29,6 +29,13 @@ https://github.com/RodgerDodgerGames/RoaringSteel/issues.
 Roaring Steel has no accounts and collects nothing about you. Your saved games
 and settings stay in your own browser.
 
+To help balance the game, it sends a few anonymous facts about each game to
+roaringsteel.com: the board, how many people and computer players played, the
+game settings, whether a person or a computer player won, how many rounds and
+minutes it took, and, when a board can't be set up, which data source failed.
+Nothing kept could tell who you are: no names, no saved games, no IP address,
+and no time of day, only the date (see [Game stats](#game-stats)).
+
 To set up a board, the game downloads public data from the Census Bureau and
 the U.S. Geological Survey, prebuilt boards from boards.roaringsteel.com, and
 the map's pictures from Mapbox. Like any website, those servers see your
@@ -55,9 +62,10 @@ analysis of the codebase (dated December 2025).
 
 ## Deploying
 
-The site is static files served by Cloudflare (Workers static assets). GitHub
-Actions (`.github/workflows/ci.yml`) lints, tests and builds every push to `dev`
-and `main`, then deploys that same build:
+The site is static files served by Cloudflare (Workers static assets), plus a
+small Worker (`worker/`) for the [game stats](#game-stats). GitHub Actions
+(`.github/workflows/ci.yml`) lints, tests and builds every push to `dev` and
+`main`, then deploys that same build and sets up the stats database:
 
 | Branch | Site | Cloudflare Worker |
 |---|---|---|
@@ -96,7 +104,8 @@ redeploys the preview, then release `dev` to `main` with a PR as usual.
 These are done once, by the repository owner.
 
 1. **API token for GitHub Actions.** Create a Cloudflare API token from the
-   "Edit Cloudflare Workers" template, limited to this account and the
+   "Edit Cloudflare Workers" template, add Account → D1 → Edit to it (for the
+   game stats' database), and limit it to this account and the
    roaringsteel.com zone. Store it, and the account ID (on the dashboard's
    Workers overview page), in GitHub:
 
@@ -204,6 +213,51 @@ GitHub pauses scheduled workflows in a repository with no commits for 60
 days, and emails the owner. To turn it back on:
 `gh workflow enable refresh-boards.yml`.
 
+## Game stats
+
+The game sends a few anonymous facts about each game (see
+[Privacy](#privacy)) to the site's Worker, which keeps them in a Cloudflare D1
+database to help balance the game. What is sent, and when, is described at the
+top of `src/composables/gameStats.js`; what the Worker accepts, in
+`worker/stats.js`; and the table, in `worker/migrations/`.
+
+To read them (`npx wrangler login` the first time):
+
+```sh
+npm run stats               # roaringsteel.com
+npm run stats -- --preview  # dev.roaringsteel.com
+```
+
+It prints tables by month, board, winner, players, game settings, setup
+failures and game version. For anything else, ask the database directly:
+
+```sh
+npx wrangler d1 execute STATS --remote --env="" \
+  --command "SELECT * FROM events ORDER BY id DESC LIMIT 20"
+```
+
+Each site has its own database: `roaring-steel-stats` and
+`roaring-steel-preview-stats`. The first deploy creates it, by the name in
+`wrangler.jsonc`, and sets up its table from `worker/migrations/`. After
+that, CI applies any new file there before each deploy, so the Worker never
+goes live ahead of the table it writes to. To change the table, add a new
+numbered file (`npx wrangler d1 migrations create STATS <what-it-does>`);
+never edit one that has been applied.
+
+The dev server (`npm run dev`) sends nothing. To try the stats locally, with a
+database of their own:
+
+```sh
+npm run build
+npx wrangler d1 migrations apply STATS --local --env=""
+npx wrangler dev --env=""   # play at localhost:8787
+npm run stats -- --local
+```
+
+On Cloudflare's free plan, D1 allows 100,000 rows written and 5 million read a
+day, and Workers 100,000 requests a day (static files don't count). Each event
+is one request and one row, and a game sends one or two.
+
 ## Credits and licenses
 
 Roaring Steel's code is under the MIT License (see `LICENSE`). What it's built
@@ -247,6 +301,7 @@ scripts (run by hand, never at game time; each file's header says when)
 - `node scripts/build-town-points.mjs`: rebuilds src/config/townPoints.json,
   where each town goes. Run it when the government redraws its metro areas.
 - `npm run build-boards`: builds the prebuilt boards (see Prebuilt boards)
+- `npm run stats`: prints the anonymous game stats (see Game stats)
 
 src/assets
 - icons/towns
@@ -272,6 +327,10 @@ src/config
 
 src/views
 - vue views
+
+worker
+- the site's Worker: the game stats endpoint, and its database's
+  migrations (see Game stats)
 
 top-level tools/configs
 - .env file

@@ -103,7 +103,9 @@ export function useGamePersistence() {
         // The settings this game is played by, fixed when it started
         settings: gameStore.gameSettings,
         // The help banners dismissed for the rest of this game
-        dismissedHelp: gameStore.dismissedHelp
+        dismissedHelp: gameStore.dismissedHelp,
+        // How long the game has been played, in seconds
+        playedSeconds: gameStore.playedSeconds
       },
       players: playerStore.players,
       mapView: {

@@ -24,6 +24,15 @@ export default defineConfig([
     }
   },
 
+  // The site's Worker (worker/) runs in Cloudflare's Workers runtime, which
+  // offers the web's service worker globals: Request, Response, URL, and so on.
+  {
+    files: ['worker/**/*.js'],
+    languageOptions: {
+      globals: globals.serviceworker
+    }
+  },
+
   // Config files and anything else at the repo root run in Node.
   {
     files: ['*.js', 'vite.config.js', 'vitest.config.js', 'scripts/**/*.mjs'],

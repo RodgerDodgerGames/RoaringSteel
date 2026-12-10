@@ -244,6 +244,33 @@ describe('Towns Store', () => {
       expect(mockFindPrincipalCity).not.toHaveBeenCalled()
     })
 
+    it('should fail, blaming the board, when none of its towns are on it', async () => {
+      await writeCache('townSites_27', { dataWindow: WINDOW, sites: [CACHED_SITE] })
+      // A board in the sea off Florida, nowhere near Minneapolis
+      const farAway = {
+        type: 'Feature',
+        properties: { NAME: 'Nowhere' },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [-80, 20],
+              [-79, 20],
+              [-79, 21],
+              [-80, 21],
+              [-80, 20]
+            ]
+          ]
+        }
+      }
+
+      await townsStore.setupTowns('27', farAway)
+
+      expect(townsStore.towns).toEqual([])
+      expect(townsStore.error).toMatch(/None of the towns/)
+      expect(townsStore.failedSource).toBe('board')
+    })
+
     it("should fill in the cached towns' areas the jobs data has no numbers for", async () => {
       await writeCache('townSites_27', { dataWindow: WINDOW, sites: [CACHED_SITE] })
 
@@ -312,6 +339,7 @@ describe('Towns Store', () => {
 
       expect(townsStore.towns).toEqual([])
       expect(townsStore.error).toMatch(/towns/)
+      expect(townsStore.failedSource).toBe('census')
       expect(await cachedTowns()).toBeUndefined()
     })
 
@@ -346,6 +374,7 @@ describe('Towns Store', () => {
       await townsStore.setupTowns('27')
 
       expect(townsStore.error).toMatch(/Census Bureau/)
+      expect(townsStore.failedSource).toBe('census')
       expect(townsStore.towns).toEqual([])
       expect(industryStore.useIndustryData).not.toHaveBeenCalled()
       expect(mockFetchPopulationData).not.toHaveBeenCalled()
@@ -386,6 +415,8 @@ describe('Towns Store', () => {
       expect(townsStore.error).not.toBeNull()
       expect(townsStore.towns).toEqual([])
       expect(mockFetchDataWindow).not.toHaveBeenCalled()
+      // The board file let setup down, not the Census Bureau, which was never asked
+      expect(townsStore.failedSource).toBe('prebuilt')
     })
   })
 

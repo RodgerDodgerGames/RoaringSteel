@@ -357,6 +357,7 @@ describe('Grid Store', () => {
 
       expect(found).toBe(false)
       expect(gridStore.error).toMatch(/elevation/i)
+      expect(gridStore.failedSource).toBe('elevation')
       expect(cellsOf(gridStore.grid)).toEqual(cellsOf(CACHED_GRID))
       expect(gridStore.source.landCoverYear).toBe(YEAR)
     })
@@ -385,6 +386,7 @@ describe('Grid Store', () => {
 
       expect(await gridStore.generateGrid('27', BOUNDS_2_CELLS, CELL_SIZE, YEAR)).toBe(false)
       expect(gridStore.error).toMatch(/land cover server/)
+      expect(gridStore.failedSource).toBe('landCover')
     })
 
     it('should fall back on the closest kept grid of the current version when the server is down', async () => {
@@ -718,6 +720,7 @@ describe('Grid Store', () => {
       expect(gridStore.isLoadingLandCover).toBe(false)
       expect(gridStore.isGridGenerated).toBe(false)
       expect(gridStore.error).toMatch(/land cover/i)
+      expect(gridStore.failedSource).toBe('landCover')
     })
 
     it('should report a failure when no elevation data comes back at all', async () => {
@@ -741,6 +744,7 @@ describe('Grid Store', () => {
       expect(result).toBe(false)
       expect(gridStore.isGridGenerated).toBe(false)
       expect(gridStore.error).toMatch(/elevation data was missing for 3 of 4/i)
+      expect(gridStore.failedSource).toBe('elevation')
       expect(mockFetchLandCover).not.toHaveBeenCalled()
     })
 
@@ -776,6 +780,7 @@ describe('Grid Store', () => {
       expect(result).toBe(false)
       expect(gridStore.isGridGenerated).toBe(false)
       expect(gridStore.error).toMatch(/land cover data was missing for 3 of 4/i)
+      expect(gridStore.failedSource).toBe('landCover')
     })
 
     it('should not keep a grid from a mostly-failed land cover pass', async () => {
@@ -840,6 +845,7 @@ describe('Grid Store', () => {
 
       expect(result).toBe(false)
       expect(gridStore.error).toMatch(/no terrain data/i)
+      expect(gridStore.failedSource).toBe('terrain')
     })
 
     it('should end on its error screen if planning the downloads fails', async () => {
@@ -852,6 +858,7 @@ describe('Grid Store', () => {
 
       expect(result).toBe(false)
       expect(gridStore.error).toMatch(/terrain downloads/i)
+      expect(gridStore.failedSource).toBe('other')
       expect(gridStore.currentPhase).toBe('')
       expect(mockFetchElevations).not.toHaveBeenCalled()
     })
@@ -861,6 +868,7 @@ describe('Grid Store', () => {
 
       expect(result).toBe(false)
       expect(gridStore.error).toMatch(/too small/i)
+      expect(gridStore.failedSource).toBe('board')
       expect(mockFetchElevations).not.toHaveBeenCalled()
     })
 
@@ -876,6 +884,7 @@ describe('Grid Store', () => {
 
       expect(result).toBe(true)
       expect(gridStore.error).toBeNull()
+      expect(gridStore.failedSource).toBeNull()
     })
   })
 
@@ -973,6 +982,7 @@ describe('Grid Store', () => {
 
       expect(result).toBe(false)
       expect(gridStore.error).toMatch(/rivers and lakes/)
+      expect(gridStore.failedSource).toBe('water')
     })
 
     it('should drop cells whose elevation could not be had', async () => {

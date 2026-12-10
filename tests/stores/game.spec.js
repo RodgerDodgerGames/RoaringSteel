@@ -194,6 +194,37 @@ describe('Game Store', () => {
     })
   })
 
+  describe('time played', () => {
+    it('should add up the time played, and go back to none on reset', () => {
+      gameStore.addPlayTime(15)
+      gameStore.addPlayTime(15)
+
+      expect(gameStore.playedSeconds).toBe(30)
+
+      gameStore.reset()
+
+      expect(gameStore.playedSeconds).toBe(0)
+    })
+
+    it('should pick up the time played from a save', () => {
+      gameStore.setGameState({ playedSeconds: 1800 })
+
+      expect(gameStore.playedSeconds).toBe(1800)
+    })
+
+    it.each([
+      ['from before the time played was kept', undefined],
+      ['with something that is not a time', 'an hour'],
+      ['with less than no time', -60]
+    ])('should count from nothing for a save %s', (what, playedSeconds) => {
+      gameStore.addPlayTime(15)
+
+      gameStore.setGameState({ playedSeconds })
+
+      expect(gameStore.playedSeconds).toBe(0)
+    })
+  })
+
   describe('dismissed help', () => {
     it('should remember each help screen dismissed, once', () => {
       gameStore.dismissHelp('building')

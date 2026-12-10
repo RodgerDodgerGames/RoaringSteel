@@ -65,6 +65,13 @@ const emit = defineEmits(['close'])
           settings stay in this browser.
         </p>
         <p class="mt-2">
+          To help balance the game, it sends a few anonymous facts about each game to
+          roaringsteel.com: the board, how many people and computer players played, the game
+          settings, whether a person or a computer player won, how many rounds and minutes it took,
+          and, when a board can't be set up, which data source failed. Nothing kept could tell who
+          you are: no names, no saved games, no IP address, and no time of day, only the date.
+        </p>
+        <p class="mt-2">
           To set up a board, the game downloads public data from the Census Bureau and the U.S.
           Geological Survey, prebuilt boards from boards.roaringsteel.com, and the map's pictures
           from Mapbox. Like any website, those servers see your browser's IP address when it asks

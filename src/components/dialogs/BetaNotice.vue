@@ -10,17 +10,18 @@
   update is told again. So it gets out of the way in one move: its button,
   the X, the background or Escape closes it.
 
-  Feedback goes to the game's GitHub issues until the in-game feedback form
-  arrives (#205).
+  Its Send feedback link opens the feedback form (FeedbackDialog.vue, #205)
+  in its place.
 
   @emits close - Emitted when the player closes it
+  @emits feedback - Emitted when the player asks to send feedback; the
+    notice is done with, and the feedback form opens instead
 -->
 
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
-import { ISSUES_URL } from '@/config/credits'
 
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'feedback'])
 
 /** The button that closes it, focused so Enter or Space closes it too */
 const closeButton = ref(null)
@@ -57,7 +58,8 @@ onUnmounted(() => window.removeEventListener('keydown', closeOnEscape))
           <ul>
             <li>
               Found a bug, or have an idea?
-              <a :href="ISSUES_URL" target="_blank" rel="noopener">Send feedback on GitHub</a>.
+              <a href="#" @click.prevent="emit('feedback')">Send feedback</a>, here or from the Game
+              menu.
             </li>
             <li>
               An update may leave saved games behind, so a game saved today may not load later.

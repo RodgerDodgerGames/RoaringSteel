@@ -21,6 +21,8 @@
  * @module worker/stats
  */
 
+import { readLimited } from './requestBody.js'
+
 /** The path the game posts its events to */
 export const STATS_PATH = '/api/stats'
 
@@ -182,40 +184,6 @@ const COLUMNS = [
 const INSERT = `INSERT INTO events (${COLUMNS.join(', ')}) VALUES (${COLUMNS.map(() => '?').join(', ')})`
 
 /**
- * The body of a request, read only up to a limit, so that nobody can make
- * the Worker take in more than that: a body that says how long it is is
- * judged by that first, and one that doesn't is read in pieces until it
- * runs past the limit.
- * @param {Request} request - The request
- * @param {number} limit - The most bytes to read
- * @returns {Promise<string|null>} The body as text, or null if it is too big
- */
-async function readLimited(request, limit) {
-  if (Number(request.headers.get('Content-Length')) > limit) return null
-  if (!request.body) return ''
-  const reader = request.body.getReader()
-  const pieces = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > limit) {
-      await reader.cancel()
-      return null
-    }
-    pieces.push(value)
-  }
-  const bytes = new Uint8Array(size)
-  let at = 0
-  for (const piece of pieces) {
-    bytes.set(piece, at)
-    at += piece.byteLength
-  }
-  return new TextDecoder().decode(bytes)
-}
-
-/**
  * Answers a request to the stats endpoint: keeps the event it carries, if
  * it is acceptable.
  *
@@ -249,7 +217,7 @@ export async function handleStats(request, env, now = new Date()) {
   if (body === null) return new Response(null, { status: 413 })
   let event
   try {
-    event = JSON.parse(body)
+    event = JSON.parse(new TextDecoder().decode(body))
   } catch {
     return new Response(null, { status: 400 })
   }

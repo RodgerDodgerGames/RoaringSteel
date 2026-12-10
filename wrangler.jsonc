@@ -14,8 +14,11 @@
 //   engines from listing it.
 //
 // Settings like `routes` are not inherited by environments, so each copy
-// spells out its own. Each has its own stats database, so trying the
-// preview site never mixes with the real stats.
+// spells out its own. Each has its own stats and reports databases, so
+// trying the preview site never mixes with the real stats or uses up the
+// public site's daily cap of reports. Both share the saved-games bucket:
+// both file into the same repo, and a saved game is named by its issue's
+// number, which is never used twice.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "roaring-steel",
@@ -52,8 +55,18 @@
       "binding": "STATS",
       "database_name": "roaring-steel-stats",
       "migrations_dir": "worker/migrations"
+    },
+    // The player reports' counts and held reports, set up the same way from
+    // worker/report-migrations/
+    {
+      "binding": "REPORTS",
+      "database_name": "roaring-steel-reports",
+      "migrations_dir": "worker/report-migrations"
     }
   ],
+  // The saved games sent with bug reports, private: no public address. The
+  // first deploy creates the bucket, by this name.
+  "r2_buckets": [{ "binding": "SAVES", "bucket_name": "roaring-steel-report-games" }],
   "env": {
     "preview": {
       "workers_dev": false,
@@ -64,8 +77,14 @@
           "binding": "STATS",
           "database_name": "roaring-steel-preview-stats",
           "migrations_dir": "worker/migrations"
+        },
+        {
+          "binding": "REPORTS",
+          "database_name": "roaring-steel-preview-reports",
+          "migrations_dir": "worker/report-migrations"
         }
-      ]
+      ],
+      "r2_buckets": [{ "binding": "SAVES", "bucket_name": "roaring-steel-report-games" }]
     }
   }
 }

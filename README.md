@@ -21,8 +21,10 @@ In your browser at https://roaringsteel.com. There's nothing to install.
 
 ## Feedback
 
-Found a bug, or have an idea? Open an issue at
-https://github.com/RodgerDodgerGames/RoaringSteel/issues.
+Found a bug, or have an idea? Use **Send feedback** in the game, in the Game
+menu or on the Beta notice. Your report is posted as an issue at
+https://github.com/RodgerDodgerGames/RoaringSteel/issues, where you can also
+open one yourself.
 
 ## Privacy
 
@@ -43,6 +45,13 @@ before it. Reports carry no names and no saved games, and Sentry is set not to
 store IP addresses. The public site also counts visits with Cloudflare Web
 Analytics, which sets no cookies and doesn't follow you from one visit to the
 next.
+
+Feedback you send is posted publicly, as an issue on the game's GitHub page:
+your message, your email if you give one, the game's version, your browser and
+the board. A game you attach to a bug report is kept privately, for the
+developer only. Before sending, the form runs Cloudflare Turnstile, a check
+that you're a person. Your IP address is used only to limit how many reports
+can be sent in an hour, and isn't kept.
 
 To set up a board, the game downloads public data from the Census Bureau and
 the U.S. Geological Survey, prebuilt boards from boards.roaringsteel.com, and
@@ -71,9 +80,9 @@ analysis of the codebase (dated December 2025).
 ## Deploying
 
 The site is static files served by Cloudflare (Workers static assets), plus a
-small Worker (`worker/`) for the [game stats](#game-stats). GitHub Actions
-(`.github/workflows/ci.yml`) lints, tests and builds every push to `dev` and
-`main`, then deploys that same build and sets up the stats database:
+small Worker (`worker/`) for the [game stats](#game-stats) and player
+reports. GitHub Actions (`.github/workflows/ci.yml`) lints, tests and builds
+every push to `dev` and `main`, then deploys that same build and sets up the stats database:
 
 | Branch | Site | Cloudflare Worker |
 |---|---|---|
@@ -353,6 +362,8 @@ scripts (run by hand, never at game time; each file's header says when)
   where each town goes. Run it when the government redraws its metro areas.
 - `npm run build-boards`: builds the prebuilt boards (see Prebuilt boards)
 - `npm run stats`: prints the anonymous game stats (see Game stats)
+- `npm run report-game`: downloads a player report's saved game, or lists
+  held reports (see docs/player-reports.md)
 
 src/assets
 - icons/towns
@@ -381,8 +392,8 @@ src/views
 - vue views
 
 worker
-- the site's Worker: the game stats endpoint, and its database's
-  migrations (see Game stats)
+- the site's Worker: the game stats endpoint, the player reports endpoint and
+  its webhook, and their databases' migrations (see Game stats)
 
 top-level tools/configs
 - .env file

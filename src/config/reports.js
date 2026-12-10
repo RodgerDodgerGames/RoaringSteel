@@ -2,7 +2,10 @@
  * Player reports settings (reports.js)
  *
  * What the feedback form (FeedbackDialog.vue, composables/playerReports.js)
- * needs to know: where it sends reports, and its Turnstile keys.
+ * needs to know: where it sends reports, its Turnstile keys, and the rules
+ * it checks a report by, which the site's Worker imports from here too
+ * (worker/reports.js). Plain values only, so the Worker can take them
+ * without the game's code.
  *
  * Turnstile is Cloudflare's check that the sender is a person, free and
  * without puzzles for most players. The form shows its widget; the Worker
@@ -30,8 +33,18 @@ export const TURNSTILE_SITE_KEY = 'TURNSTILE_SITE_KEY_PENDING'
  */
 export const TEST_TURNSTILE_SITE_KEY = '1x00000000000000000000AA'
 
-/** The longest message the form takes; the Worker refuses longer (MAX_MESSAGE_CHARS) */
+/**
+ * The longest message taken, in characters. The form stops there, and the
+ * Worker, which reads it from here too, refuses longer.
+ */
 export const MAX_MESSAGE_CHARS = 5000
+
+/**
+ * An email address, loosely: something@somewhere.something. The form
+ * checks it before sending, and the Worker, which reads it from here too,
+ * refuses a report whose email doesn't match.
+ */
+export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** The kinds of report, in the order the form offers them */
 export const REPORT_KINDS = Object.freeze([

@@ -38,6 +38,11 @@
  */
 
 import { readLimited } from './requestBody.js'
+// The rules the form checks too, from one place, so the two can't drift
+// apart: the longest message, and what an email address looks like
+import { EMAIL, MAX_MESSAGE_CHARS } from '../src/config/reports.js'
+
+export { MAX_MESSAGE_CHARS }
 
 /** The path the game posts reports to */
 export const REPORT_PATH = '/api/report'
@@ -64,9 +69,6 @@ export const REPORT_LABEL = 'player report'
 /** The label added to issues filed from anywhere but the public site */
 export const PREVIEW_LABEL = 'preview'
 
-/** The longest message taken, in characters */
-export const MAX_MESSAGE_CHARS = 5000
-
 /** The longest email address there can be (RFC 5321) */
 const MAX_EMAIL_CHARS = 254
 
@@ -90,9 +92,6 @@ export const SENDER_LIMIT_PER_HOUR = 5
 
 /** The most issues filed in a day (UTC); later reports are held */
 export const DAILY_CAP = 50
-
-/** An email address, loosely: something@somewhere.something */
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /** A version of the game, as the game reports it: "0.7.0" or "0.7.0+ed7af95" */
 const VERSION = /^[0-9A-Za-z.+-]{1,40}$/
@@ -222,8 +221,10 @@ export function codeBlock(text) {
  * @returns {string}
  */
 export function issueTitle({ kind, message }) {
-  const firstLine = message.split('\n')[0].trim()
-  const start = firstLine.length > 70 ? `${firstLine.slice(0, 69).trimEnd()}…` : firstLine
+  // By characters, not UTF-16 units, so an emoji at the cut isn't split in two
+  const firstLine = [...message.split('\n')[0].trim()]
+  const start =
+    firstLine.length > 70 ? `${firstLine.slice(0, 69).join('').trimEnd()}…` : firstLine.join('')
   return `${KINDS[kind].title}: ${start}`
 }
 
@@ -352,6 +353,9 @@ const COUNT =
   'INSERT INTO report_counts (key, count, expires) VALUES (?, 1, ?) ' +
   'ON CONFLICT(key) DO UPDATE SET count = count + 1 RETURNING count'
 
+/** Takes one back off a count, for a report that wasn't filed after all */
+const UNCOUNT = 'UPDATE report_counts SET count = count - 1 WHERE key = ?'
+
 /** Clears counts whose hour or day is over */
 const CLEAR_COUNTS = 'DELETE FROM report_counts WHERE expires <= ?'
 
@@ -361,29 +365,49 @@ const HOLD =
   'VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
 
 /**
- * Counts a report, against its sender's hour and against the day, clearing
- * counts that are over, all in one trip to the database.
- * @param {Object} db - The reports database
+ * The keys a report is counted under in the database, and when each
+ * count is over: its sender's hour, and the day (both UTC).
  * @param {string} sender - The sender's key (see `senderKey`)
  * @param {Date} now - The time it arrived
- * @returns {Promise<{senderCount: number, dayCount: number}>} The counts,
- *   this report included
+ * @returns {{sender: {key: string, expires: string}, day: {key: string, expires: string}}}
  */
-async function countReport(db, sender, now) {
-  const iso = now.toISOString()
+export function countKeys(sender, now) {
   const hourEnd = new Date(now)
   hourEnd.setUTCMinutes(60, 0, 0)
   const dayEnd = new Date(now)
   dayEnd.setUTCHours(24, 0, 0, 0)
-  const [, senderResult, dayResult] = await db.batch([
-    db.prepare(CLEAR_COUNTS).bind(iso),
-    db.prepare(COUNT).bind(`sender:${sender}`, hourEnd.toISOString()),
-    db.prepare(COUNT).bind(`day:${iso.slice(0, 10)}`, dayEnd.toISOString())
-  ])
   return {
-    senderCount: senderResult.results[0].count,
-    dayCount: dayResult.results[0].count
+    sender: { key: `sender:${sender}`, expires: hourEnd.toISOString() },
+    day: { key: `day:${now.toISOString().slice(0, 10)}`, expires: dayEnd.toISOString() }
   }
+}
+
+/**
+ * Adds a report to a count, and says what the count is now. The first
+ * count of each report also clears the counts that are over, in the same
+ * trip to the database.
+ * @param {Object} db - The reports database
+ * @param {{key: string, expires: string}} count - Which count (see `countKeys`)
+ * @param {Date} [clearBefore] - Clear counts over by this time, too
+ * @returns {Promise<number>} The count, this report included
+ */
+async function addToCount(db, { key, expires }, clearBefore) {
+  const add = db.prepare(COUNT).bind(key, expires)
+  if (!clearBefore) return (await add.run()).results[0].count
+  const [, added] = await db.batch([db.prepare(CLEAR_COUNTS).bind(clearBefore.toISOString()), add])
+  return added.results[0].count
+}
+
+/**
+ * Takes a report back off its counts, when GitHub wouldn't file it: the
+ * player is told to try again, and the try shouldn't cost them, or the
+ * day, a report.
+ * @param {Object} db - The reports database
+ * @param {Array<{key: string}>} counts - The counts to take it off
+ * @returns {Promise<void>}
+ */
+async function takeOffCounts(db, counts) {
+  await db.batch(counts.map(({ key }) => db.prepare(UNCOUNT).bind(key)))
 }
 
 /**
@@ -391,7 +415,8 @@ async function countReport(db, sender, now) {
  * @param {string} path - The address below the repo, such as "/issues"
  * @param {Object} body - What to send, as JSON
  * @param {string} token - The GitHub token
- * @returns {Promise<Response>}
+ * @returns {Promise<Response|null>} GitHub's answer, or null if GitHub
+ *   couldn't be reached
  */
 function github(path, body, token) {
   return fetch(`${GITHUB_API}/repos/${REPORTS_REPO}${path}`, {
@@ -404,6 +429,9 @@ function github(path, body, token) {
       'User-Agent': 'roaring-steel-reports'
     },
     body: JSON.stringify(body)
+  }).catch((e) => {
+    console.error('Could not reach GitHub:', e.message)
+    return null
   })
 }
 
@@ -479,8 +507,13 @@ export async function handleReport(request, env, now = new Date()) {
   const day = now.toISOString().slice(0, 10)
   const hour = now.toISOString().slice(0, 13)
   const sender = await senderKey(ip ?? 'unknown', hour, env.TURNSTILE_SECRET)
-  const { senderCount, dayCount } = await countReport(env.REPORTS, sender, now)
-  if (senderCount > SENDER_LIMIT_PER_HOUR) return answer(429, { error: 'too-many' })
+  const counts = countKeys(sender, now)
+  // The sender's hour first: a report turned away for it doesn't count
+  // against the day, so one busy sender can't use up everyone's cap
+  if ((await addToCount(env.REPORTS, counts.sender, now)) > SENDER_LIMIT_PER_HOUR) {
+    return answer(429, { error: 'too-many' })
+  }
+  const dayCount = await addToCount(env.REPORTS, counts.day)
 
   const preview = url.hostname !== PUBLIC_SITE
 
@@ -496,7 +529,7 @@ export async function handleReport(request, env, now = new Date()) {
         { ...capIssue(day, preview), labels: issueLabels('other', preview) },
         env.GITHUB_TOKEN
       )
-      if (!response.ok) console.error('GitHub would not file the cap issue:', response.status)
+      if (!response?.ok) console.error('GitHub would not file the cap issue:', response?.status)
     }
     return answer(202, { held: true })
   }
@@ -510,8 +543,9 @@ export async function handleReport(request, env, now = new Date()) {
     },
     env.GITHUB_TOKEN
   )
-  if (!filed.ok) {
-    console.error('GitHub would not file a report:', filed.status)
+  if (!filed?.ok) {
+    if (filed) console.error('GitHub would not file a report:', filed.status)
+    await takeOffCounts(env.REPORTS, [counts.sender, counts.day])
     return answer(502, { error: 'github' })
   }
   const issue = await filed.json()

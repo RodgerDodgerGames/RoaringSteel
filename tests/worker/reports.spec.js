@@ -141,6 +141,13 @@ describe('issueTitle', () => {
     expect(title.endsWith('…')).toBe(true)
     expect(title.length).toBeLessThanOrEqual('Idea: '.length + 70)
   })
+
+  it('should not split an emoji where it cuts', () => {
+    // 68 letters, then emoji, each two UTF-16 units, across the cut
+    const title = issueTitle(checkReport({ ...FIELDS, message: `${'a'.repeat(68)}🚂🚂🚂🚂` }))
+    expect(title).toBe(`Bug: ${'a'.repeat(68)}🚂…`)
+    expect(title.isWellFormed()).toBe(true)
+  })
 })
 
 describe('issueBody', () => {
@@ -184,8 +191,8 @@ describe('senderKey', () => {
 })
 
 /**
- * A stand-in for the reports database: just what the endpoint's three
- * statements do (count, clear old counts, hold a report).
+ * A stand-in for the reports database: just what the endpoint's
+ * statements do (count, take back, clear old counts, hold a report).
  */
 function fakeDatabase() {
   const counts = new Map()
@@ -204,6 +211,11 @@ function fakeDatabase() {
       row.count += 1
       counts.set(key, row)
       return { results: [{ count: row.count }] }
+    }
+    if (sql.startsWith('UPDATE report_counts SET count = count - 1')) {
+      const row = counts.get(values[0])
+      if (row) row.count -= 1
+      return { results: [] }
     }
     if (sql.startsWith('INSERT INTO held_reports')) {
       held.push(values)
@@ -417,6 +429,40 @@ describe('handleReport', () => {
     expect(response.status).toBe(502)
     expect(await response.json()).toEqual({ error: 'github' })
     expect(env.SAVES.put).not.toHaveBeenCalled()
+  })
+
+  it('should not count a report GitHub would not file, so trying again costs nothing', async () => {
+    githubWorks = false
+    for (let i = 0; i < SENDER_LIMIT_PER_HOUR + 2; i++) {
+      expect((await handleReport(report(), env, NOW)).status).toBe(502)
+    }
+    expect([...env.REPORTS.counts.values()].map((row) => row.count)).toEqual([0, 0])
+    githubWorks = true
+    expect((await handleReport(report(), env, NOW)).status).toBe(201)
+  })
+
+  it('should say so when GitHub cannot be reached', async () => {
+    fetch.mockImplementation(async (url) => {
+      if (url.includes('turnstile')) return Response.json({ success: true })
+      throw new TypeError('fetch failed')
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await handleReport(report(), env, NOW)
+    expect(response.status).toBe(502)
+  })
+
+  it('should not count reports turned away for the hour against the day', async () => {
+    // One sender, well past their hour's limit
+    for (let i = 0; i < SENDER_LIMIT_PER_HOUR + 10; i++) await handleReport(report(), env, NOW)
+    expect(env.REPORTS.counts.get('day:2026-12-10').count).toBe(SENDER_LIMIT_PER_HOUR)
+
+    // Everyone else still gets the rest of the day's cap, and the cap
+    // issue is still filed when it's passed
+    for (let i = 0; i < DAILY_CAP - SENDER_LIMIT_PER_HOUR; i++) {
+      expect((await handleReport(report({ ip: `10.0.${i}.1` }), env, NOW)).status).toBe(201)
+    }
+    expect((await handleReport(report({ ip: '10.1.0.1' }), env, NOW)).status).toBe(202)
+    expect(filed.at(-1).body.title).toBe('Daily report limit reached (2026-12-10)')
   })
 
   it('should still file a report whose saved game could not be kept, and say so on it', async () => {

@@ -22,7 +22,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { usePlayerReports } from '@/composables/playerReports'
 import { useTurnstile } from '@/composables/useTurnstile'
-import { MAX_MESSAGE_CHARS, REPORT_KINDS } from '@/config/reports'
+import { EMAIL, MAX_MESSAGE_CHARS, REPORT_KINDS } from '@/config/reports'
 
 const emit = defineEmits(['close'])
 
@@ -51,9 +51,31 @@ const errorMessage = ref('')
 /** What came of the report once it's filed (see reportOutcome), or null */
 const filed = ref(null)
 
-/** Whether the report can be sent: a message, a passed check, and not sending already */
+/** Whether the player has left the email field, after which a bad address is pointed out */
+const emailVisited = ref(false)
+
+/**
+ * Whether the email typed isn't one the Worker would take (the same rule;
+ * see config/reports.js). Blank is fine: it's optional.
+ */
+const emailIsBad = computed(() => email.value.trim() !== '' && !EMAIL.test(email.value.trim()))
+
+/**
+ * Whether the report can be sent: a message, a good email or none, a
+ * passed check, and not sending already
+ */
 const canSend = computed(
-  () => message.value.trim().length > 0 && token.value !== '' && !isSending.value
+  () =>
+    message.value.trim().length > 0 && !emailIsBad.value && token.value !== '' && !isSending.value
+)
+
+/**
+ * Whether the form may close without being asked by its own buttons (by
+ * Escape or a click on the background): not while sending, and not with a
+ * message typed and not yet sent, which would be lost to a stray key or click
+ */
+const canDismiss = computed(
+  () => !isSending.value && (filed.value !== null || message.value.trim() === '')
 )
 
 /**
@@ -81,18 +103,25 @@ async function handleSend() {
   }
 }
 
-/** Escape closes it, as it does the Beta notice, unless a report is on its way */
-function closeOnEscape(event) {
-  if (event.key === 'Escape' && !isSending.value) emit('close')
+/**
+ * Escape closes the form, as it does the Beta notice, when it may (see
+ * `canDismiss`). Either way the key stops here: it is caught on its way in,
+ * before anything else on the page hears it, so the map's own Escape, which
+ * throws away a line being drawn, never sees it while the form is open.
+ */
+function onEscape(event) {
+  if (event.key !== 'Escape') return
+  event.stopPropagation()
+  if (canDismiss.value) emit('close')
 }
 
-onMounted(() => window.addEventListener('keydown', closeOnEscape))
-onUnmounted(() => window.removeEventListener('keydown', closeOnEscape))
+onMounted(() => window.addEventListener('keydown', onEscape, { capture: true }))
+onUnmounted(() => window.removeEventListener('keydown', onEscape, { capture: true }))
 </script>
 
 <template>
   <div class="modal is-active">
-    <div class="modal-background" @click="!isSending && emit('close')"></div>
+    <div class="modal-background" @click="canDismiss && emit('close')"></div>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
       <header class="modal-card-head">
         <p id="feedback-title" class="modal-card-title">Send Feedback</p>
@@ -162,11 +191,16 @@ onUnmounted(() => window.removeEventListener('keydown', closeOnEscape))
               id="feedback-email"
               v-model="email"
               class="input"
+              :class="{ 'is-danger': emailVisited && emailIsBad }"
               type="email"
               autocomplete="email"
               placeholder="If you'd like a reply"
+              @blur="emailVisited = true"
             />
           </div>
+          <p v-if="emailVisited && emailIsBad" class="help is-danger">
+            That doesn't look like an email address. Check it, or leave it blank.
+          </p>
         </div>
 
         <div v-if="kind === 'bug' && hasGame" class="field">

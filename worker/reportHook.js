@@ -12,7 +12,8 @@
  * (GITHUB_WEBHOOK_SECRET, set with `npx wrangler secret put`), and a
  * notice without a good signature is turned away, so no one else can
  * delete saved games. Until the secret is set, every notice is answered
- * 503. Setting up the webhook is in "Player reports" in README.md.
+ * 503. The webhook is set on the repo for issue events, pointed at each
+ * site's HOOK_PATH, with content type JSON and the same secret.
  *
  * GitHub doesn't send a notice again if one fails. One that did (the repo's
  * webhook settings list each delivery) can be sent again from there, or the

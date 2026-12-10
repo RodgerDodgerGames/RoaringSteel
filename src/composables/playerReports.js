@@ -13,7 +13,8 @@
  *
  * Unlike the game stats, reports are sent from every build: on the dev
  * server there is no Worker, so sending fails and the form says so; under
- * `wrangler dev` it works (see "Player reports" in README.md).
+ * `wrangler dev` it works, given the test Turnstile secret (see
+ * TEST_TURNSTILE_SITE_KEY in config/reports.js).
  *
  * @module composables/playerReports
  */

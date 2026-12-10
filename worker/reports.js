@@ -30,9 +30,9 @@
  *
  * The counts and held reports live in a D1 database bound as `REPORTS`
  * (see worker/report-migrations/). Two secrets, set with `npx wrangler
- * secret put`, make it work: TURNSTILE_SECRET and GITHUB_TOKEN (see
- * "Player reports" in README.md). Until both are set, every report is
- * answered 503.
+ * secret put`, make it work: TURNSTILE_SECRET, the Turnstile widget's
+ * secret key, and GITHUB_TOKEN, a fine-grained token with Issues: Read and
+ * write on the repo. Until both are set, every report is answered 503.
  *
  * @module worker/reports
  */

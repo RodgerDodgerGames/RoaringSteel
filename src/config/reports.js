@@ -28,8 +28,8 @@ export const TURNSTILE_SITE_KEY = 'TURNSTILE_SITE_KEY_PENDING'
 /**
  * Cloudflare's test widget, which always passes, used on localhost (the dev
  * server and `wrangler dev`). The Worker then needs Cloudflare's matching
- * test secret, `1x0000000000000000000000000000000AA`, in .dev.vars (see
- * "Player reports" in README.md).
+ * test secret, `1x0000000000000000000000000000000AA`, as a line
+ * `TURNSTILE_SECRET=...` in .dev.vars, which isn't committed.
  */
 export const TEST_TURNSTILE_SITE_KEY = '1x00000000000000000000AA'
 

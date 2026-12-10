@@ -55,8 +55,9 @@ const emit = defineEmits(['close'])
 
         <h3 class="title is-6 mt-5 mb-2">Feedback</h3>
         <p>
-          Found a bug, or have an idea?
-          <a :href="ISSUES_URL" target="_blank" rel="noopener">Open an issue on GitHub</a>.
+          Found a bug, or have an idea? Use <strong>Send feedback</strong> in the Game menu or on
+          the Beta notice, or
+          <a :href="ISSUES_URL" target="_blank" rel="noopener">open an issue on GitHub</a>.
         </p>
 
         <h3 class="title is-6 mt-5 mb-2">Privacy</h3>
@@ -77,6 +78,13 @@ const emit = defineEmits(['close'])
           clicks just before it. Reports carry no names and no saved games, and Sentry is set not to
           store IP addresses. The public site also counts visits with Cloudflare Web Analytics,
           which sets no cookies and doesn't follow you from one visit to the next.
+        </p>
+        <p class="mt-2">
+          Feedback you send is posted publicly, as an issue on the game's GitHub page: your message,
+          your email if you give one, the game's version, your browser and the board. A game you
+          attach to a bug report is kept privately, for the developer only. Before sending, the form
+          runs Cloudflare Turnstile, a check that you're a person. Your IP address is used only to
+          limit how many reports can be sent in an hour, and isn't kept.
         </p>
         <p class="mt-2">
           To set up a board, the game downloads public data from the Census Bureau and the U.S.

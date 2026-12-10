@@ -21,8 +21,10 @@ In your browser at https://roaringsteel.com. There's nothing to install.
 
 ## Feedback
 
-Found a bug, or have an idea? Open an issue at
-https://github.com/RodgerDodgerGames/RoaringSteel/issues.
+Found a bug, or have an idea? Use **Send feedback** in the game, in the Game
+menu or on the Beta notice. Your report is posted as an issue at
+https://github.com/RodgerDodgerGames/RoaringSteel/issues, where you can also
+open one yourself.
 
 ## Privacy
 
@@ -43,6 +45,13 @@ before it. Reports carry no names and no saved games, and Sentry is set not to
 store IP addresses. The public site also counts visits with Cloudflare Web
 Analytics, which sets no cookies and doesn't follow you from one visit to the
 next.
+
+Feedback you send is posted publicly, as an issue on the game's GitHub page:
+your message, your email if you give one, the game's version, your browser and
+the board. A game you attach to a bug report is kept privately, for the
+developer only. Before sending, the form runs Cloudflare Turnstile, a check
+that you're a person. Your IP address is used only to limit how many reports
+can be sent in an hour, and isn't kept (see [Player reports](#player-reports)).
 
 To set up a board, the game downloads public data from the Census Bureau and
 the U.S. Geological Survey, prebuilt boards from boards.roaringsteel.com, and
@@ -71,7 +80,8 @@ analysis of the codebase (dated December 2025).
 ## Deploying
 
 The site is static files served by Cloudflare (Workers static assets), plus a
-small Worker (`worker/`) for the [game stats](#game-stats). GitHub Actions
+small Worker (`worker/`) for the [game stats](#game-stats) and
+[player reports](#player-reports). GitHub Actions
 (`.github/workflows/ci.yml`) lints, tests and builds every push to `dev` and
 `main`, then deploys that same build and sets up the stats database:
 
@@ -148,6 +158,8 @@ These are done once, by the repository owner.
    Analytics, with the JS snippet; the token from its snippet, which isn't a
    secret either, is in `src/config/monitoring.js`. The game loads the snippet
    on the public site only, so the preview's visits aren't counted.
+6. **Player reports.** A Turnstile widget, two secrets and a webhook; see
+   [Setting up player reports](#setting-up-player-reports).
 
 ## Prebuilt boards
 
@@ -284,6 +296,118 @@ On Cloudflare's free plan, D1 allows 100,000 rows written and 5 million read a
 day, and Workers 100,000 requests a day (static files don't count). Each event
 is one request and one row, and a game sends one or two.
 
+## Player reports
+
+The game's feedback form (**Send feedback**, in the Game menu and on the Beta
+notice) files each report as an issue in this repo, through the site's Worker
+(`worker/reports.js`). Each is labeled `player report`, plus `bug` or
+`enhancement` by the kind the player picked; those sent from the preview site
+are also labeled `preview`. The game fills in its version, the browser and the
+board. Whatever the player typed goes into the issue as plain text, so it
+can't mention anyone, link anywhere or show a picture.
+
+The form tells players their report is public, email included. Issues are
+filed under the account whose token the Worker uses.
+
+### Saved games
+
+A bug report may carry the player's game. An issue can't hold a file, so the
+Worker keeps it, gzipped, in a private R2 bucket, `roaring-steel-report-games`,
+named after the issue's number. To download one (`npx wrangler login` the
+first time):
+
+```sh
+npm run report-game 312   # writes report-312.json here; open it with Load Game
+```
+
+Deleting an issue deletes its saved game: GitHub tells the Worker through a
+webhook (`worker/reportHook.js`). Closing an issue keeps it. Nothing is
+deleted for its age. If a notice ever fails (the webhook's settings list each
+delivery, and can send one again), delete the file by hand:
+
+```sh
+npx wrangler r2 object delete roaring-steel-report-games/312.json.gz --remote
+```
+
+### Limits
+
+- Cloudflare Turnstile must pass before a report is taken.
+- Five reports an hour from any one sender. Senders are told apart by IP
+  address, kept only as a keyed hash, and only for the hour.
+- 50 issues a day (UTC) per site. Reports past that are kept unfiled, without
+  their saved games, and the first one past it files a single "Daily report
+  limit reached" issue. To read them:
+
+  ```sh
+  npm run report-game -- --held             # roaringsteel.com
+  npm run report-game -- --held --preview   # dev.roaringsteel.com
+  ```
+
+The counts and held reports are in each site's reports database
+(`roaring-steel-reports`, `roaring-steel-preview-reports`), set up like the
+stats database from `worker/report-migrations/`. Both sites share the bucket,
+since both file into this repo. On the free plan, R2 keeps 10 GB, about 7,000
+saved games, at no charge.
+
+### Setting up player reports
+
+Done once, by the repository owner. Until the secrets are set, the form says
+reports can't be sent from the site yet.
+
+1. **Turnstile widget.** In the Cloudflare dashboard, add a Turnstile widget
+   for `roaringsteel.com` and `dev.roaringsteel.com`, in Managed mode. Its
+   site key, which isn't a secret, goes in `src/config/reports.js`. Store its
+   secret key for both sites:
+
+   ```sh
+   npx wrangler secret put TURNSTILE_SECRET --env=""
+   npx wrangler secret put TURNSTILE_SECRET --env preview
+   ```
+
+2. **GitHub token.** Create a fine-grained personal access token for this
+   repo only, with Issues: Read and write and nothing else, and store it:
+
+   ```sh
+   npx wrangler secret put GITHUB_TOKEN --env=""
+   npx wrangler secret put GITHUB_TOKEN --env preview
+   ```
+
+   When it expires, reports fail until a new one is stored the same way.
+
+3. **Webhook.** Make up a secret, store it, and point a webhook for issue
+   events at each site, signed with it:
+
+   ```sh
+   secret=$(openssl rand -hex 32)
+   echo "$secret" | npx wrangler secret put GITHUB_WEBHOOK_SECRET --env=""
+   echo "$secret" | npx wrangler secret put GITHUB_WEBHOOK_SECRET --env preview
+   for site in roaringsteel.com dev.roaringsteel.com; do
+     gh api repos/RodgerDodgerGames/RoaringSteel/hooks \
+       -f name=web -f "config[url]=https://$site/api/github" \
+       -f "config[content_type]=json" -f "config[secret]=$secret" \
+       -f "events[]=issues"
+   done
+   ```
+
+   Until `main` has the reports code, the public site's webhook answers 404,
+   which is harmless: the preview's deletes the saved game.
+
+The first deploy with the reports code creates the databases and the bucket,
+by their names in `wrangler.jsonc`, and sets up the tables.
+
+To try the form locally, Turnstile's always-passing test widget is used on
+localhost; give the Worker the matching test secret, and a GitHub token if
+you want issues filed for real (leave it out and reports answer 503):
+
+```sh
+printf 'TURNSTILE_SECRET=1x0000000000000000000000000000000AA\n' > .dev.vars
+npm run build
+npx wrangler d1 migrations apply REPORTS --local --env=""
+npx wrangler dev --env=""   # at localhost:8787
+```
+
+`.dev.vars` is not committed (see `.gitignore`).
+
 ## Credits and licenses
 
 Roaring Steel's code is under the MIT License (see `LICENSE`). What it's built
@@ -353,6 +477,8 @@ scripts (run by hand, never at game time; each file's header says when)
   where each town goes. Run it when the government redraws its metro areas.
 - `npm run build-boards`: builds the prebuilt boards (see Prebuilt boards)
 - `npm run stats`: prints the anonymous game stats (see Game stats)
+- `npm run report-game`: downloads a player report's saved game, or lists
+  held reports (see Player reports)
 
 src/assets
 - icons/towns
@@ -381,8 +507,9 @@ src/views
 - vue views
 
 worker
-- the site's Worker: the game stats endpoint, and its database's
-  migrations (see Game stats)
+- the site's Worker: the game stats endpoint, the player reports endpoint and
+  its webhook, and their databases' migrations (see Game stats, Player
+  reports)
 
 top-level tools/configs
 - .env file

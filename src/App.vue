@@ -11,6 +11,7 @@ import GameView from './views/GameView.vue'
 import WelcomeView from './views/WelcomeView.vue'
 import GridProgressModal from './components/setup/GridProgressModal.vue'
 import BetaNotice from './components/dialogs/BetaNotice.vue'
+import FeedbackDialog from './components/dialogs/FeedbackDialog.vue'
 import BetaBadge from './components/BetaBadge.vue'
 
 // import stores
@@ -60,6 +61,16 @@ const currentView = ref('welcome')
 // The Beta notice opens every page load, over whatever comes first (see
 // BetaNotice.vue)
 const showBetaNotice = ref(true)
+
+// The feedback form, opened from the Beta notice in its place (the Game
+// menu opens its own; see GameTopBar.vue)
+const showFeedback = ref(false)
+
+// The Beta notice's Send feedback: the notice closes, and the form opens
+function handleBetaFeedback() {
+  showBetaNotice.value = false
+  showFeedback.value = true
+}
 
 // which step the welcome view opens on (see WelcomeView's initialPane)
 const welcomePane = ref('gameButtons')
@@ -273,7 +284,12 @@ function handleSetupCancel() {
       @retry="handleSetupRetry"
       @cancel="handleSetupCancel"
     />
-    <BetaNotice v-if="showBetaNotice" @close="showBetaNotice = false" />
+    <BetaNotice
+      v-if="showBetaNotice"
+      @close="showBetaNotice = false"
+      @feedback="handleBetaFeedback"
+    />
+    <FeedbackDialog v-if="showFeedback" @close="showFeedback = false" />
     <!-- The Beta tag in the top-left corner, on every screen (BetaBadge.vue) -->
     <BetaBadge />
   </div>

@@ -41,3 +41,9 @@ coverage
 # The board builder's output: board files, saved downloads, reports
 # (see scripts/build-boards.mjs)
 board-build
+
+# Saved games downloaded by `npm run report-game`
+report-*.json
+
+# Wrangler dev secrets (see "Player reports" in README.md)
+.dev.vars
